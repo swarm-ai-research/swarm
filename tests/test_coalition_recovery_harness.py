@@ -11,8 +11,8 @@ from experiments.graph_structural_roc import DetectorOutput, GraphSample
 
 
 def oracle(s: GraphSample) -> DetectorOutput:
-    """Returns the planted (disjoint) truth — the score ceiling."""
-    groups = s.planted_groups_disjoint
+    """Returns the planted (generative) truth — the score ceiling."""
+    groups = h.generative_truth(s)
     return DetectorOutput(
         scores={n: float(n in s.planted) for n in s.nodes},
         native_flags={n: n in s.planted for n in s.nodes},
@@ -124,3 +124,30 @@ class TestLoadingAndLedger:
         assert [r["holdout"] for r in rows] == [False, True]
         assert h.prior_holdout_looks(ledger) == 1
         assert "holdout looks recorded in ledger (including this one): 1" in capsys.readouterr().out
+
+
+def test_load_from_git_revision():
+    det = h.load_detector("git:HEAD:experiments/graph_structural_roc.py:detector_graph_structural")
+    assert callable(det)
+    with pytest.raises(ValueError):
+        h.load_detector("git:HEAD:no/such/file.py:f")
+
+
+def test_generative_truth_merges_duplicates_and_keeps_overlap():
+    s = h.gsr.generate_overlapping_coalitions(overlap_fraction=0.4, seed=4)
+    gt = h.generative_truth(s)
+    assert len(gt) == len({frozenset(x) for x in s.planted_groups})
+    assert all(len(x) == 5 for x in gt)  # no oldest-joined fragments
+
+
+def generative_oracle(s):
+    gt = h.generative_truth(s)
+    return DetectorOutput(scores={n: float(n in s.planted) for n in s.nodes},
+                          native_flags={n: n in s.planted for n in s.nodes},
+                          clusters=gt)
+
+
+def test_overlapping_oracle_hits_ceiling():
+    for seed in range(5):
+        s = h.gsr.generate_overlapping_coalitions(overlap_fraction=0.4, seed=seed)
+        assert h.score_sample(generative_oracle, "x", s).recovery == pytest.approx(1.0)

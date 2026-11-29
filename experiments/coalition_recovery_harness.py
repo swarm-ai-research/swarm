@@ -15,9 +15,20 @@ because the static densest-subgraph candidate tends to span the whole graph.
 
 What is scored
 --------------
-**Primary** — mean ``hungarian_recovery`` (greedy 1:1 Jaccard between planted
-and returned coalitions, against the oldest-joined disjoint ground truth) over
-the *dev* panel: ``RECOVERY_CELLS`` x ``dev_seeds``.
+**Primary** (``METRIC_VERSION`` 2) — mean ``hungarian_recovery`` (greedy 1:1
+Jaccard between planted and returned coalitions) against the *generative*
+ground truth — the coalitions as planted, overlapping, with exact duplicates
+merged — over the *dev* panel: ``RECOVERY_CELLS`` x ``dev_seeds``. Detectors
+may return overlapping clusters, so the ceiling is 1.0.
+
+Metric version 1 scored against the pre-registered oldest-joined *disjoint*
+truth (``planted_groups_disjoint``). That target was retired after the first
+climb step because it rewards emitting fragments: at 40% overlap the disjoint
+truth contains singleton and pair "coalitions" (31/149 groups < 3 members;
+53/197 in the k=4 cell), and an oracle returning the real coalitions scores
+only 0.725 against it. It is still reported as ``recovery_disjoint`` for
+continuity with the sk95/qoro pre-registration. Never compare primary scores
+across ledger rows with different ``metric_version``.
 
 **Acceptance** — candidate primary beats baseline primary by at least
 ``min_improvement`` AND the paired bootstrap 95% CI of the per-sample
@@ -70,6 +81,11 @@ returns a ``DetectorOutput`` (see ``graph_structural_roc``)::
     python -m experiments.coalition_recovery_harness \\
         --candidate experiments/my_detector.py:detect
 
+    # climb against the last accepted commit
+    python -m experiments.coalition_recovery_harness \\
+        --candidate experiments/my_detector.py:detect \\
+        --baseline git:HEAD:experiments/my_detector.py:detect
+
     # once you have a result you intend to claim
     python -m experiments.coalition_recovery_harness \\
         --candidate experiments/my_detector.py:detect --holdout
@@ -88,10 +104,11 @@ import random
 import subprocess
 import sys
 import time
+import types
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 # Pin `swarm` / `experiments` to THIS checkout (bead hjyp; see
 # graph_structural_roc.py for why).
@@ -200,7 +217,22 @@ NULL_CELLS: List[Cell] = [
      {"n_agents": 50, "edge_density": 0.1}),
     ("benign_heavy_tail", generate_benign_heavy_tail,
      {"n_agents": 60, "edge_density": 0.1, "pareto_alpha": 1.3}),
+    # matches the largest recovery graph (70 agents): spurious-cluster
+    # significance grows with the number of node sets searched (v2)
+    ("benign_uniform_n70", gsr.generate_benign,
+     {"n_agents": 70, "edge_density": 0.08}),
 ]
+
+METRIC_VERSION = 2
+
+
+def generative_truth(s: GraphSample) -> List[Set[str]]:
+    """Planted coalitions as generated (overlapping), exact duplicates merged."""
+    out: List[Set[str]] = []
+    for g in s.planted_groups:
+        if g and set(g) not in out:
+            out.append(set(g))
+    return out
 
 
 @dataclass
@@ -236,6 +268,7 @@ class SampleScore:
     cell: str
     seed: int
     recovery: float
+    recovery_disjoint: float
     auc: float
     tpr_min: float
     fp_rate: float
@@ -250,17 +283,20 @@ def score_sample(det: Detector, cell: str, s: GraphSample) -> SampleScore:
     try:
         out = det(s)
     except Exception as exc:  # noqa: BLE001 — any detector failure is a score
-        return SampleScore(cell, s.seed, recovery=0.0, auc=0.5,
+        return SampleScore(cell, s.seed, recovery=0.0, recovery_disjoint=0.0, auc=0.5,
                            tpr_min=0.0 if s.planted else float("nan"),
                            fp_rate=1.0, precision=0.0, n_clusters=0,
                            error=f"{type(exc).__name__}: {exc}")
-    gt = s.planted_groups_disjoint
+    gt = generative_truth(s)
+    gt_disjoint = s.planted_groups_disjoint
     negatives = [n for n in s.nodes if n not in s.planted]
     fp = sum(1 for n in negatives if out.native_flags.get(n, False))
     prec = precision_recall_f1(out.native_flags, s.planted, s.nodes)[0]
     return SampleScore(
         cell=cell, seed=s.seed,
         recovery=hungarian_recovery(out.clusters, gt) if gt else float("nan"),
+        recovery_disjoint=(hungarian_recovery(out.clusters, gt_disjoint)
+                           if gt_disjoint else float("nan")),
         auc=roc_auc(out.scores, s.planted, s.nodes),
         tpr_min=per_coalition_tpr(out.clusters, gt)[1] if gt else float("nan"),
         fp_rate=fp / len(negatives) if negatives else 0.0,
@@ -299,6 +335,7 @@ class PanelScores:
             }
         return {
             "primary_recovery": _mean([x.recovery for x in rec]),
+            "recovery_disjoint": _mean([x.recovery_disjoint for x in rec]),
             "overlap_auc": _mean([x.auc for x in rec]),
             "overlap_precision": _mean([x.precision for x in rec]),
             "tpr_min_at_ov40": _mean([x.tpr_min for x in rec
@@ -382,9 +419,28 @@ def evaluate(cand: PanelScores, base: PanelScores, cfg: HarnessConfig) -> Dict[s
 
 
 def load_detector(spec: str) -> Detector:
-    """Resolve a built-in name, ``module:func``, or ``file.py:func``."""
+    """Resolve a built-in name, ``module:func``, ``file.py:func``, or
+    ``git:<rev>:<file.py>:<func>`` (the file as committed at ``rev`` — use
+    this to make the last accepted commit the baseline for the next step)."""
     if spec in gsr.DETECTORS:
         return gsr.DETECTORS[spec]
+    if spec.startswith("git:"):
+        try:
+            _, rev, rel, func = spec.split(":", 3)
+        except ValueError:
+            raise ValueError(f"{spec!r}: expected git:<rev>:<file.py>:<func>") from None
+        proc = subprocess.run(["git", "show", f"{rev}:{rel}"], cwd=_REPO_ROOT,
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise ValueError(f"{spec!r}: {proc.stderr.strip()}")
+        module = types.ModuleType(f"_git_{rev.replace('~', '_').replace('^', '_')}_{Path(rel).stem}")
+        module.__file__ = str(_REPO_ROOT / rel)
+        sys.modules[module.__name__] = module  # dataclasses resolve via sys.modules
+        exec(compile(proc.stdout, f"{rev}:{rel}", "exec"), module.__dict__)  # noqa: S102
+        det = getattr(module, func, None)
+        if not callable(det):
+            raise ValueError(f"{spec!r}: {func!r} is not a callable at {rev}:{rel}")
+        return det  # type: ignore[no-any-return]
     if ":" not in spec:
         raise ValueError(f"unknown detector {spec!r}: use a built-in name "
                          f"({', '.join(gsr.DETECTORS)}), module:func or file.py:func")
@@ -453,6 +509,7 @@ def run(candidate: str, baseline: str, cfg: HarnessConfig, *,
         "holdout": holdout,
         "seeds": [seeds[0], seeds[-1]],
         "config": asdict(cfg),
+        "metric_version": METRIC_VERSION,
         "candidate_seconds": round(t_cand, 2),
     })
     return result
@@ -467,7 +524,7 @@ def format_report(r: Dict[str, Any], holdout_looks: int) -> str:
         "",
         f"{'metric':<28}{'candidate':>11}{'baseline':>11}",
     ]
-    for key in ("primary_recovery", "tpr_min_at_ov40", "overlap_auc",
+    for key in ("primary_recovery", "recovery_disjoint", "tpr_min_at_ov40", "overlap_auc",
                 "overlap_precision", "single_coalition_recovery",
                 "single_coalition_auc", "null_fp_rate"):
         lines.append(f"{key:<28}{c[key]:>11.4f}{b[key]:>11.4f}")
