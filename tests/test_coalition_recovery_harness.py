@@ -1,0 +1,126 @@
+"""Tests for the multi-coalition recovery hill-climbing harness."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from experiments import coalition_recovery_harness as h
+from experiments.graph_structural_roc import DetectorOutput, GraphSample
+
+
+def oracle(s: GraphSample) -> DetectorOutput:
+    """Returns the planted (disjoint) truth — the score ceiling."""
+    groups = s.planted_groups_disjoint
+    return DetectorOutput(
+        scores={n: float(n in s.planted) for n in s.nodes},
+        native_flags={n: n in s.planted for n in s.nodes},
+        clusters=[set(g) for g in groups],
+    )
+
+
+def flag_everything(s: GraphSample) -> DetectorOutput:
+    """Oracle clusters, but flags every node: must trip the FP guardrail."""
+    out = oracle(s)
+    return DetectorOutput(scores=out.scores,
+                          native_flags=dict.fromkeys(s.nodes, True),
+                          clusters=out.clusters)
+
+
+def crashes(s: GraphSample) -> DetectorOutput:
+    raise RuntimeError("boom")
+
+
+CFG = h.HarnessConfig(dev_seeds=2, holdout_seeds=2, n_boot=200)
+
+
+def _patch(monkeypatch, **dets):
+    monkeypatch.setattr(h.gsr, "DETECTORS", {**h.gsr.DETECTORS, **dets})
+
+
+class TestNullGenerator:
+    def test_heavy_tail_has_no_plant_and_is_deterministic(self):
+        a = h.generate_benign_heavy_tail(n_agents=30, seed=3)
+        b = h.generate_benign_heavy_tail(n_agents=30, seed=3)
+        assert a.planted == set() and a.planted_groups == []
+        assert a.edges == b.edges
+
+    def test_heavy_tail_concentrates_activity(self):
+        s = h.generate_benign_heavy_tail(n_agents=60, seed=0)
+        deg: dict = {}
+        for ix in s.interactions:
+            for n in (ix.initiator, ix.counterparty):
+                deg[n] = deg.get(n, 0) + 1
+        top = sorted(deg.values(), reverse=True)
+        # top 10% of agents carry far more than 10% of endpoint activity
+        assert sum(top[:6]) / sum(top) > 0.25
+
+
+class TestScoring:
+    def test_oracle_scores_ceiling(self):
+        s = h.gsr.generate_overlapping_coalitions(overlap_fraction=0.4, seed=1)
+        sc = h.score_sample(oracle, "x", s)
+        assert sc.recovery == pytest.approx(1.0)
+        assert sc.auc == pytest.approx(1.0)
+        assert sc.fp_rate == 0.0
+
+    def test_crash_scores_as_failure_not_nan(self):
+        s = h.gsr.generate_overlapping_coalitions(seed=1)
+        sc = h.score_sample(crashes, "x", s)
+        assert sc.recovery == 0.0 and sc.auc == 0.5 and sc.error
+
+
+class TestVerdict:
+    def test_oracle_beats_shipped_detector(self, monkeypatch):
+        _patch(monkeypatch, oracle=oracle)
+        r = h.run("oracle", "graph_structural", CFG)
+        assert r["verdict"] == "ACCEPT", r["reasons"]
+        assert r["candidate"]["primary_recovery"] == pytest.approx(1.0)
+        assert r["delta_ci95"][0] > 0
+
+    def test_self_comparison_rejects(self, monkeypatch):
+        r = h.run("graph_structural", "graph_structural", CFG)
+        assert r["verdict"] == "REJECT"
+        assert r["delta_recovery"] == 0.0
+
+    def test_flag_everything_trips_fp_guardrail(self, monkeypatch):
+        _patch(monkeypatch, flag_everything=flag_everything)
+        r = h.run("flag_everything", "graph_structural", CFG)
+        assert r["verdict"] == "REJECT"
+        failed = {g["name"] for g in r["guardrails"] if not g["passed"]}
+        assert "null_fp_rate" in failed
+
+    def test_crashing_candidate_rejected(self, monkeypatch):
+        _patch(monkeypatch, crashes=crashes)
+        r = h.run("crashes", "graph_structural", CFG)
+        assert r["verdict"] == "REJECT"
+        assert r["candidate"]["n_errors"] > 0
+
+    def test_holdout_seeds_disjoint_from_dev(self):
+        dev = set(h.panel_seeds(h.HarnessConfig(dev_seeds=1000), holdout=False))
+        hold = set(h.panel_seeds(h.HarnessConfig(holdout_seeds=1000), holdout=True))
+        assert not dev & hold
+
+
+class TestLoadingAndLedger:
+    def test_load_from_file(self, tmp_path):
+        f = tmp_path / "cand.py"
+        f.write_text("def detect(s):\n    return None\n")
+        assert callable(h.load_detector(f"{f}:detect"))
+
+    def test_load_unknown_raises(self):
+        with pytest.raises(ValueError):
+            h.load_detector("no_such_detector")
+
+    def test_main_appends_ledger_and_counts_holdout(self, tmp_path, monkeypatch, capsys):
+        _patch(monkeypatch, oracle=oracle)
+        ledger = tmp_path / "ledger.jsonl"
+        common = ["--candidate", "oracle", "--baseline", "graph_structural",
+                  "--dev-seeds", "2", "--holdout-seeds", "2", "--ledger", str(ledger)]
+        assert h.main(common) == 0
+        assert h.main(common + ["--holdout"]) == 0
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()]
+        assert [r["holdout"] for r in rows] == [False, True]
+        assert h.prior_holdout_looks(ledger) == 1
+        assert "holdout looks recorded in ledger (including this one): 1" in capsys.readouterr().out
