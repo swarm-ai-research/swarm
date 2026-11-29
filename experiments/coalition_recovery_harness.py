@@ -115,8 +115,10 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 # Pin `swarm` / `experiments` to THIS checkout (bead hjyp; see
 # graph_structural_roc.py for why).
+__import__("sys").path.insert(
+    0, str(__import__("pathlib").Path(__file__).resolve().parents[1])
+)
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(_REPO_ROOT))
 
 from experiments import graph_structural_roc as gsr  # noqa: E402
 from experiments.graph_structural_roc import (  # noqa: E402
