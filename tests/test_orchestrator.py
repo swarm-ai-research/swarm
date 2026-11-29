@@ -160,7 +160,11 @@ class TestOrchestratorSimulation:
         assert any(m.total_posts > 0 or m.total_interactions > 0 for m in metrics)
 
     def test_run_respects_stop_event_for_cooperative_cancellation(self):
-        """Setting stop_event stops Orchestrator.run() before completing all epochs."""
+        """Setting stop_event stops Orchestrator.run() and finalizes with actual epoch count."""
+        from unittest.mock import MagicMock
+
+        from swarm.models.events import EventType
+
         config = OrchestratorConfig(
             n_epochs=50,
             steps_per_epoch=5,
@@ -169,12 +173,85 @@ class TestOrchestratorSimulation:
         orchestrator = Orchestrator(config=config)
         orchestrator.register_agent(HonestAgent(agent_id="honest_0", rng=random.Random(42)))
 
+        mock_graph_memory = MagicMock()
+        mock_graph_memory.load_all.return_value = {}
+        orchestrator._graph_memory = mock_graph_memory
+
+        emitted = []
+        orig_emit = orchestrator._emit_event
+        orchestrator._emit_event = lambda ev: (emitted.append(ev), orig_emit(ev))
+
         stop_event = threading.Event()
         orchestrator.on_epoch_end(lambda _m: stop_event.set())
 
         metrics = orchestrator.run(stop_event=stop_event)
 
         assert len(metrics) == 1
+        ended_events = [e for e in emitted if e.event_type == EventType.SIMULATION_ENDED]
+        assert len(ended_events) == 1
+        assert ended_events[0].payload["total_epochs"] == 1
+        mock_graph_memory.save_all.assert_called_once()
+        assert mock_graph_memory.save_all.call_args.args[2] == metrics[-1].epoch
+
+    def test_run_respects_stop_event_at_step_boundary(self):
+        """Setting stop_event after the first step stops mid-epoch and starts no further epochs."""
+        config = OrchestratorConfig(
+            n_epochs=50,
+            steps_per_epoch=10,
+            seed=42,
+        )
+        orchestrator = Orchestrator(config=config)
+        orchestrator.register_agent(HonestAgent(agent_id="honest_0", rng=random.Random(42)))
+
+        stop_event = threading.Event()
+        steps_executed = 0
+        orig_run_step = orchestrator._run_step
+
+        def _counting_step(ctx):
+            nonlocal steps_executed
+            orig_run_step(ctx)
+            steps_executed += 1
+            stop_event.set()
+
+        orchestrator._run_step = _counting_step  # type: ignore[method-assign]
+
+        metrics = orchestrator.run(stop_event=stop_event)
+
+        assert steps_executed == 1
+        assert len(metrics) == 1
+
+    def test_run_preset_stop_event_skips_epochs_and_snapshot_persistence(self):
+        """A pre-set stop_event runs zero epochs and skips graph-memory snapshot persistence."""
+        from unittest.mock import MagicMock
+
+        from swarm.models.events import EventType
+
+        config = OrchestratorConfig(
+            n_epochs=10,
+            steps_per_epoch=5,
+            seed=42,
+        )
+        orchestrator = Orchestrator(config=config)
+        orchestrator.register_agent(HonestAgent(agent_id="honest_0", rng=random.Random(42)))
+
+        mock_graph_memory = MagicMock()
+        mock_graph_memory.load_all.return_value = {}
+        orchestrator._graph_memory = mock_graph_memory
+
+        emitted = []
+        orig_emit = orchestrator._emit_event
+        orchestrator._emit_event = lambda ev: (emitted.append(ev), orig_emit(ev))
+
+        stop_event = threading.Event()
+        stop_event.set()
+
+        metrics = orchestrator.run(stop_event=stop_event)
+
+        assert metrics == []
+        ended_events = [e for e in emitted if e.event_type == EventType.SIMULATION_ENDED]
+        assert len(ended_events) == 1
+        assert ended_events[0].payload["total_epochs"] == 0
+        mock_graph_memory.save_all.assert_not_called()
 
     def test_run_mixed_agent_types(self):
         """Test running simulation with mixed agent types."""

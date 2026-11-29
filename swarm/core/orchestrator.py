@@ -793,11 +793,12 @@ class Orchestrator:
         if self._letta_lifecycle is not None:
             self._letta_lifecycle.shutdown()
 
+        completed_epochs = len(self._epoch_metrics)
         self._emit_event(
             Event(
                 event_type=EventType.SIMULATION_ENDED,
                 payload={
-                    "total_epochs": self.config.n_epochs,
+                    "total_epochs": completed_epochs,
                     "final_metrics": self._epoch_metrics[-1].to_dict()
                     if self._epoch_metrics
                     else {},
@@ -808,9 +809,9 @@ class Orchestrator:
         # ---------------------------------------------------------------
         # Save memory snapshots at run end if graph_memory is enabled
         # ---------------------------------------------------------------
-        if self._graph_memory is not None:
+        if self._graph_memory is not None and self._epoch_metrics:
             run_id = self.config.scenario_id or "unknown"
-            final_epoch = self.config.n_epochs - 1
+            final_epoch = self._epoch_metrics[-1].epoch
             self._graph_memory.save_all(list(self._agents.values()), run_id, final_epoch)
             logger.info(
                 f"Saved memory snapshots for {len(self._agents)} agents "
