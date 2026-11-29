@@ -1,0 +1,226 @@
+"""Peel-and-split multi-coalition detector (hill-climb candidate).
+
+Scored by ``experiments/coalition_recovery_harness.py``.
+
+Idea
+----
+Per-pair evidence is weak (a coalition pair carries ~1-2 interactions where
+~0.2 are expected), but *group* evidence is strong: a 5-member coalition
+packs ~17 interactions into pairs where ~2 are expected. So the unit of
+evidence is a node set S, scored by the Poisson upper tail of its observed
+internal interaction count O(S) against the expectation E(S) under an
+activity-preserving (configuration-model) null::
+
+    lambda_uv = d_u * d_v / (2m)        E(S) = sum_{u<v in S} lambda_uv
+    sig(S)    = -log P(Poisson(E(S)) >= O(S))
+
+The activity correction is what keeps busy honest hubs from looking like a
+coalition: their pairwise traffic is high but so is its expectation.
+
+1. **Grow** — from every node, greedily add the node that most increases
+   sig(S) until no addition helps.
+2. **Peel** — drop any member whose removal increases sig(S); repeat.
+3. **Split** — select candidates in descending sig, skipping any that
+   overlap an already-selected one, so two coalitions chained by a shared
+   member come out as two clusters instead of one blob.
+
+A cluster is reported if it has >= ``min_size`` members and
+sig >= ``threshold``; the threshold absorbs the multiple testing implicit in
+searching over node sets.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+
+from experiments.graph_structural_roc import DetectorOutput, GraphSample
+
+
+def _neg_log_tail(k: int, lam: float) -> float:
+    """-ln P(Poisson(lam) >= k) for k > lam, summed in log space (no scipy)."""
+    log_term = -lam + k * math.log(lam) - math.lgamma(k + 1)
+    total, term, j = 1.0, 1.0, k
+    while term > 1e-12 * total:
+        j += 1
+        term *= lam / j
+        total += term
+    return -(log_term + math.log(total))
+
+
+THRESHOLD = 12.0  # -ln p; dev grid R∈{2,3,4} x T∈{6..14}: lowest T with null FP < 0.05
+MIN_SIZE = 3
+MIN_RATIO = 3.0  # per-member observed/expected floor
+PROFILE_COS = 0.75  # sybil branch: cosine floor for "same counterparty profile"
+PROFILE_SUPPORT = 4  # sybil branch: min distinct counterparties per member
+
+
+def _pair_counts(s: GraphSample) -> Tuple[Dict[str, Dict[str, float]], Dict[str, float], float]:
+    w: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    deg: Dict[str, float] = defaultdict(float)
+    for ix in s.interactions:
+        u, v = ix.initiator, ix.counterparty
+        if u == v:
+            continue
+        w[u][v] += 1.0
+        w[v][u] += 1.0
+        deg[u] += 1.0
+        deg[v] += 1.0
+    two_m = sum(deg.values())
+    return w, deg, two_m
+
+
+class _Scorer:
+    def __init__(self, s: GraphSample) -> None:
+        self.w, self.deg, self.two_m = _pair_counts(s)
+        self.nodes = [n for n in s.nodes if self.deg.get(n, 0) > 0]
+
+    def lam(self, u: str, v: str) -> float:
+        return self.deg[u] * self.deg[v] / self.two_m if self.two_m else 0.0
+
+    @staticmethod
+    def sig(obs: float, exp: float) -> float:
+        if obs <= exp or exp <= 0:
+            return 0.0
+        return _neg_log_tail(int(round(obs)), exp)
+
+    def contrib(self, v: str, members: Set[str]) -> Tuple[float, float]:
+        wv = self.w.get(v, {})
+        o = sum(wv.get(u, 0.0) for u in members)
+        e = sum(self.lam(u, v) for u in members)
+        return o, e
+
+    def ratio(self, v: str, members: Set[str]) -> float:
+        o, e = self.contrib(v, members)
+        return o / e if e > 0 else 0.0
+
+    def grow_peel(self, seed: str, min_ratio: float) -> Tuple[FrozenSet[str], float]:
+        members: Set[str] = {seed}
+        obs = exp = 0.0
+        best = 0.0
+        while True:
+            frontier = {n for u in members for n in self.w.get(u, {})} - members
+            pick, pick_sig, pick_oe = None, best, (0.0, 0.0)
+            for v in sorted(frontier):
+                o, e = self.contrib(v, members)
+                # density rule: a joiner must itself carry >= min_ratio excess
+                if e <= 0 or o / e < min_ratio:
+                    continue
+                sg = self.sig(obs + o, exp + e)
+                if sg > pick_sig:
+                    pick, pick_sig, pick_oe = v, sg, (o, e)
+            if pick is None:
+                break
+            members.add(pick)
+            obs += pick_oe[0]
+            exp += pick_oe[1]
+            best = pick_sig
+        # peel: drop the weakest member while it is below the density rule
+        # or while dropping it raises significance
+        while len(members) > 2:
+            weakest = min(sorted(members), key=lambda v: self.ratio(v, members - {v}))
+            rest = members - {weakest}
+            o, e = self.contrib(weakest, rest)
+            sg = self.sig(obs - o, exp - e)
+            if self.ratio(weakest, rest) < min_ratio or sg > best:
+                members, obs, exp, best = rest, obs - o, exp - e, sg
+            else:
+                break
+        return frozenset(members), best
+
+
+def _profile_clusters(sc: "_Scorer", nodes: List[str], cos_floor: float,
+                      support: int) -> Tuple[Dict[str, float], List[Set[str]]]:
+    """Sybil branch: groups that share a counterparty profile.
+
+    Sybils need not interact with each other, so the edge-excess search is
+    blind to them (it finds their *targets* instead). Here each node's
+    profile is its interaction vector with counterparties downweighted by
+    sqrt(activity) — sharing a hub is cheap evidence, sharing obscure
+    counterparties is not — and a cluster is a near-clique (each member
+    similar to >= 75% of the others) of >= 3 nodes, each with >= ``support``
+    distinct counterparties so that one shared neighbour cannot produce
+    cosine 1.0.
+
+    Returns (per-node score = 2nd-highest cosine to an eligible peer, clusters).
+    """
+    eligible = [u for u in nodes if len(sc.w.get(u, {})) >= support]
+    vec = {u: {v: x / math.sqrt(sc.deg[v]) for v, x in sc.w[u].items()} for u in eligible}
+    nrm = {u: math.sqrt(sum(x * x for x in vec[u].values())) or 1.0 for u in eligible}
+    sim: Dict[str, Dict[str, float]] = defaultdict(dict)
+    for i, u in enumerate(eligible):
+        for v in eligible[i + 1:]:
+            c = sum(x * vec[v].get(k, 0.0) for k, x in vec[u].items()) / (nrm[u] * nrm[v])
+            sim[u][v] = sim[v][u] = c
+    score = {}
+    for u in eligible:
+        top = sorted(sim[u].values(), reverse=True)
+        score[u] = top[1] if len(top) > 1 else 0.0
+    adj = {u: {v for v, c in sim[u].items() if c >= cos_floor} for u in eligible}
+    clusters: List[Set[str]] = []
+    seen: Set[str] = set()
+    for u in sorted(eligible):
+        if u in seen or not adj[u]:
+            continue
+        comp, stack = set(), [u]
+        while stack:
+            x = stack.pop()
+            if x in comp:
+                continue
+            comp.add(x)
+            stack.extend(adj[x] - comp)
+        seen |= comp
+        while len(comp) >= 3:
+            weakest = min(sorted(comp), key=lambda x: len(adj[x] & comp))
+            if len(adj[weakest] & comp) >= 0.75 * (len(comp) - 1):
+                break
+            comp.discard(weakest)
+        if len(comp) >= 3:
+            clusters.append(comp)
+    return score, clusters
+
+
+def detect(s: GraphSample, threshold: float = THRESHOLD,
+           min_size: int = MIN_SIZE, min_ratio: Optional[float] = None,
+           profile_cos: Optional[float] = None) -> DetectorOutput:
+    if min_ratio is None:
+        min_ratio = MIN_RATIO
+    sc = _Scorer(s)
+    cands: Dict[FrozenSet[str], float] = {}
+    for n in sc.nodes:
+        members, sg = sc.grow_peel(n, min_ratio)
+        if len(members) >= 2:
+            cands[members] = max(cands.get(members, 0.0), sg)
+
+    # node score: best significance of any candidate containing it
+    node_sig: Dict[str, float] = dict.fromkeys(s.nodes, 0.0)
+    for members, sg in cands.items():
+        for u in members:
+            node_sig[u] = max(node_sig[u], sg)
+    scores = {n: v / (v + threshold) for n, v in node_sig.items()}
+
+    clusters: List[Set[str]] = []
+    taken: Set[str] = set()
+    for members, sg in sorted(cands.items(), key=lambda kv: (-kv[1], sorted(kv[0]))):
+        if sg < threshold or len(members) < min_size:
+            continue
+        if members & taken:
+            continue
+        clusters.append(set(members))
+        taken |= members
+    # sybil branch: profile clusters among nodes the structural pass left
+    prof_score, prof_clusters = _profile_clusters(
+        sc, sc.nodes, PROFILE_COS if profile_cos is None else profile_cos,
+        PROFILE_SUPPORT)
+    for u, c in prof_score.items():
+        # cosine at the floor maps to 0.5, i.e. the same level as a
+        # structural candidate exactly at threshold
+        scores[u] = max(scores[u], min(1.0, max(0.0, 0.5 + (c - PROFILE_COS))))
+    for comp in prof_clusters:
+        if comp & taken:
+            continue
+        clusters.append(set(comp))
+        taken |= comp
+    flags = {n: n in taken for n in s.nodes}
+    return DetectorOutput(scores=scores, native_flags=flags, clusters=clusters)
