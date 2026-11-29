@@ -50,3 +50,19 @@ def test_deterministic():
     s = g.generate_overlapping_coalitions(overlap_fraction=0.3, seed=4)
     a, b = ps.detect(s), ps.detect(s)
     assert a.clusters == b.clusters and a.scores == b.scores
+
+
+def test_clique_split_separates_chained_coalitions():
+    # two 5-cliques sharing one member come out as two overlapping clusters
+    a = [f"a{i}" for i in range(4)] + ["x"]
+    b = ["x"] + [f"b{i}" for i in range(4)]
+    pairs = [(u, v) for grp in (a, b) for u in grp for v in grp if u != v]
+    sc = ps._Scorer(sorted(set(a + b)), pairs)
+    out = ps.clique_split(sc, set(a + b), min_size=3)
+    assert sorted(map(sorted, out)) == sorted([sorted(a), sorted(b)])
+
+
+def test_null_calibration_raises_threshold_on_large_benign():
+    s = g.generate_benign(n_agents=70, edge_density=0.08, seed=0)
+    assert ps.null_threshold(s, ps.MIN_RATIO, ps.MIN_SIZE, draws=2) > 0
+    assert ps.detect(s).clusters == []

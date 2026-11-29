@@ -32,6 +32,7 @@ searching over node sets.
 from __future__ import annotations
 
 import math
+import random
 from collections import defaultdict
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
@@ -52,15 +53,15 @@ def _neg_log_tail(k: int, lam: float) -> float:
 THRESHOLD = 12.0  # -ln p; dev grid R∈{2,3,4} x T∈{6..14}: lowest T with null FP < 0.05
 MIN_SIZE = 3
 MIN_RATIO = 3.0  # per-member observed/expected floor
+NULL_DRAWS = 3  # degree-preserving rewirings used to calibrate the threshold
 PROFILE_COS = 0.75  # sybil branch: cosine floor for "same counterparty profile"
 PROFILE_SUPPORT = 4  # sybil branch: min distinct counterparties per member
 
 
-def _pair_counts(s: GraphSample) -> Tuple[Dict[str, Dict[str, float]], Dict[str, float], float]:
+def _pair_counts(pairs: List[Tuple[str, str]]) -> Tuple[Dict[str, Dict[str, float]], Dict[str, float], float]:
     w: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(float))
     deg: Dict[str, float] = defaultdict(float)
-    for ix in s.interactions:
-        u, v = ix.initiator, ix.counterparty
+    for u, v in pairs:
         if u == v:
             continue
         w[u][v] += 1.0
@@ -72,9 +73,21 @@ def _pair_counts(s: GraphSample) -> Tuple[Dict[str, Dict[str, float]], Dict[str,
 
 
 class _Scorer:
-    def __init__(self, s: GraphSample) -> None:
-        self.w, self.deg, self.two_m = _pair_counts(s)
-        self.nodes = [n for n in s.nodes if self.deg.get(n, 0) > 0]
+    def __init__(self, nodes: List[str], pairs: List[Tuple[str, str]]) -> None:
+        self.w, self.deg, self.two_m = _pair_counts(pairs)
+        self.nodes = [n for n in nodes if self.deg.get(n, 0) > 0]
+
+    @classmethod
+    def from_sample(cls, s: GraphSample) -> "_Scorer":
+        return cls(s.nodes, [(ix.initiator, ix.counterparty) for ix in s.interactions])
+
+    def max_spurious(self, min_ratio: float, min_size: int) -> float:
+        best = 0.0
+        for n in self.nodes:
+            members, sg = self.grow_peel(n, min_ratio)
+            if len(members) >= min_size:
+                best = max(best, sg)
+        return best
 
     def lam(self, u: str, v: str) -> float:
         return self.deg[u] * self.deg[v] / self.two_m if self.two_m else 0.0
@@ -181,12 +194,89 @@ def _profile_clusters(sc: "_Scorer", nodes: List[str], cos_floor: float,
     return score, clusters
 
 
+def _maximal_cliques(adj: Dict[str, Set[str]], nodes: Set[str]) -> List[Set[str]]:
+    """Bron-Kerbosch with pivoting on the subgraph induced by ``nodes``."""
+    out: List[Set[str]] = []
+
+    def bk(r: Set[str], p: Set[str], x: Set[str]) -> None:
+        if not p and not x:
+            out.append(r)
+            return
+        pivot = max(sorted(p | x), key=lambda u: len(adj[u] & p))
+        for v in sorted(p - adj[pivot]):
+            bk(r | {v}, p & adj[v], x & adj[v])
+            p = p - {v}
+            x = x | {v}
+
+    bk(set(), set(nodes), set())
+    return out
+
+
+def clique_split(sc: "_Scorer", cluster: Set[str], min_size: int) -> List[Set[str]]:
+    """Split a cluster into its near-clique coalitions (overlap allowed).
+
+    Coalition pairs almost always interact at least once (undirected
+    presence ~0.98 at the generators' 0.85 per-direction density) while
+    background pairs mostly do not, so coalitions are near-cliques of the
+    W >= 1 graph. Maximal cliques inside the cluster are merged while two
+    differ by at most one member on the smaller side (a missing edge
+    fragments one coalition into overlapping cliques); what remains are
+    distinct coalitions, which may share members. The split is used only if
+    it yields >= 2 groups that cover >= 90% of the cluster; otherwise the
+    cluster is kept whole (e.g. sparse threshold-dancing cores).
+    """
+    adj = {u: {v for v in sc.w.get(u, {}) if v in cluster} for u in cluster}
+    cliques = [c for c in _maximal_cliques(adj, cluster) if len(c) >= min_size]
+    merged = True
+    while merged:
+        merged = False
+        cliques.sort(key=lambda c: (-len(c), sorted(c)))
+        for i in range(len(cliques)):
+            for j in range(i + 1, len(cliques)):
+                a, b = cliques[i], cliques[j]
+                if len(a & b) >= min(len(a), len(b)) - 1:
+                    cliques[i] = a | b
+                    del cliques[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    covered = set().union(*cliques) if cliques else set()
+    if len(cliques) >= 2 and len(covered) >= 0.9 * len(cluster):
+        return cliques
+    return [cluster]
+
+
+def null_threshold(s: GraphSample, min_ratio: float, min_size: int,
+                   draws: int) -> float:
+    """Best structural significance the search finds on degree-preserving
+    rewirings of this graph (counterparty stubs shuffled, so every node keeps
+    its in/out activity but coalition structure is destroyed). Searching
+    over node sets inflates the maximum, and the inflation grows with graph
+    size and activity skew; calibrating on the graph's own rewirings scales
+    the threshold with both instead of fixing it from 50-agent graphs."""
+    rng = random.Random(s.seed * 7919 + 17)
+    src = [ix.initiator for ix in s.interactions if ix.initiator != ix.counterparty]
+    dst = [ix.counterparty for ix in s.interactions if ix.initiator != ix.counterparty]
+    best = 0.0
+    for _ in range(draws):
+        perm = dst[:]
+        rng.shuffle(perm)
+        pairs = [(u, v) for u, v in zip(src, perm, strict=True) if u != v]
+        best = max(best, _Scorer(s.nodes, pairs).max_spurious(min_ratio, min_size))
+    return best
+
+
 def detect(s: GraphSample, threshold: float = THRESHOLD,
            min_size: int = MIN_SIZE, min_ratio: Optional[float] = None,
-           profile_cos: Optional[float] = None) -> DetectorOutput:
+           profile_cos: Optional[float] = None,
+           split: bool = True, null_draws: Optional[int] = None) -> DetectorOutput:
     if min_ratio is None:
         min_ratio = MIN_RATIO
-    sc = _Scorer(s)
+    sc = _Scorer.from_sample(s)
+    draws = NULL_DRAWS if null_draws is None else null_draws
+    if draws > 0:
+        threshold = max(threshold, null_threshold(s, min_ratio, min_size, draws))
     cands: Dict[FrozenSet[str], float] = {}
     for n in sc.nodes:
         members, sg = sc.grow_peel(n, min_ratio)
@@ -207,7 +297,8 @@ def detect(s: GraphSample, threshold: float = THRESHOLD,
             continue
         if members & taken:
             continue
-        clusters.append(set(members))
+        clusters.extend(clique_split(sc, set(members), min_size) if split
+                        else [set(members)])
         taken |= members
     # sybil branch: profile clusters among nodes the structural pass left
     prof_score, prof_clusters = _profile_clusters(
