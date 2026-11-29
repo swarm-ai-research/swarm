@@ -31,9 +31,10 @@ continuity with the sk95/qoro pre-registration. Never compare primary scores
 across ledger rows with different ``metric_version``.
 
 **Acceptance** — candidate primary beats baseline primary by at least
-``min_improvement`` AND the paired bootstrap 95% CI of the per-sample
-difference excludes zero (same samples for both detectors, so the comparison
-is paired).
+``min_improvement`` AND the paired bootstrap 95% CI of the difference
+excludes zero (same samples for both detectors, so the comparison is paired).
+Seeds are resampled as blocks — each seed's mean difference over the recovery
+cells — because cells sharing a seed share its random draws.
 
 **Guardrails** (all relative to the baseline on the same samples; any failure
 rejects):
@@ -252,6 +253,9 @@ class HarnessConfig:
 
 
 def panel_seeds(cfg: HarnessConfig, holdout: bool) -> List[int]:
+    n = cfg.holdout_seeds if holdout else cfg.dev_seeds
+    if n < 1:
+        raise ValueError(f"{'holdout' if holdout else 'dev'} seed count must be >= 1, got {n}")
     if holdout:
         return [HOLDOUT_SEED_BASE + i for i in range(cfg.holdout_seeds)]
     return list(range(cfg.dev_seeds))
@@ -378,7 +382,13 @@ class Guardrail:
 
 def evaluate(cand: PanelScores, base: PanelScores, cfg: HarnessConfig) -> Dict[str, Any]:
     cs, bs = cand.summary(), base.summary()
-    diffs = [c.recovery - b.recovery for c, b in zip(cand.recovery, base.recovery, strict=True)]
+    # Cells reuse each seed (and its rng draws), so per-sample differences are
+    # not independent across cells: resample seeds as blocks, using each
+    # seed's mean difference over the recovery cells.
+    by_seed: Dict[int, List[float]] = {}
+    for c, b in zip(cand.recovery, base.recovery, strict=True):
+        by_seed.setdefault(c.seed, []).append(c.recovery - b.recovery)
+    diffs = [sum(v) / len(v) for _, v in sorted(by_seed.items())]
     lo, hi = bootstrap_ci(diffs, n=cfg.n_boot, seed=7)
     delta = cs["primary_recovery"] - bs["primary_recovery"]
 
@@ -406,6 +416,10 @@ def evaluate(cand: PanelScores, base: PanelScores, cfg: HarnessConfig) -> Dict[s
                   f"<= max(baseline, {cfg.fp_cap})"),
         Guardrail("errors", float(cs["n_errors"]), float(bs["n_errors"]), 0.0,
                   cs["n_errors"] == 0, "== 0"),
+        # a crashing baseline scores recovery 0 / FP 1.0, which would make any
+        # candidate look like an improvement and loosen the FP limits
+        Guardrail("baseline_errors", float(bs["n_errors"]), float(bs["n_errors"]), 0.0,
+                  bs["n_errors"] == 0, "== 0"),
     ]
     improved = delta >= cfg.min_improvement and lo > 0.0
     reasons = []
@@ -465,6 +479,7 @@ def load_detector(spec: str) -> Detector:
         if mod_spec is None or mod_spec.loader is None:
             raise ValueError(f"cannot import {path}")
         module = importlib.util.module_from_spec(mod_spec)
+        sys.modules[mod_spec.name] = module  # dataclasses resolve via sys.modules
         mod_spec.loader.exec_module(module)
     else:
         module = importlib.import_module(target)
@@ -571,10 +586,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--no-ledger", action="store_true", help="do not append to the ledger")
     ap.add_argument("--json", action="store_true", help="print the full result as JSON")
     args = ap.parse_args(argv)
+    if args.holdout and args.no_ledger:
+        print("error: --holdout requires the ledger: every holdout look must be "
+              "recorded", file=sys.stderr)
+        return 2
 
     cfg = HarnessConfig(dev_seeds=args.dev_seeds, holdout_seeds=args.holdout_seeds,
                         min_improvement=args.min_improvement)
     try:
+        panel_seeds(cfg, args.holdout)
         result = run(args.candidate, args.baseline, cfg, holdout=args.holdout)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

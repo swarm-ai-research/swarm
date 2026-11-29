@@ -166,3 +166,27 @@ def test_one_bad_null_family_is_rejected_even_if_mean_passes(monkeypatch):
     failed = {g["name"] for g in r["guardrails"] if not g["passed"]}
     assert "null_fp:benign_heavy_tail" in failed
     assert "null_fp_rate" not in failed  # mean alone would have passed
+
+
+def test_broken_baseline_cannot_yield_accept(monkeypatch):
+    _patch(monkeypatch, oracle=oracle, crashes=crashes)
+    r = h.run("oracle", "crashes", CFG)
+    assert r["verdict"] == "REJECT"
+    assert "baseline_errors" in {g["name"] for g in r["guardrails"] if not g["passed"]}
+
+
+def test_nonpositive_seed_counts_are_usage_errors():
+    assert h.main(["--candidate", "graph_structural", "--dev-seeds", "0", "--no-ledger"]) == 2
+    with pytest.raises(ValueError):
+        h.panel_seeds(h.HarnessConfig(holdout_seeds=0), holdout=True)
+
+
+def test_holdout_requires_ledger(tmp_path):
+    assert h.main(["--candidate", "graph_structural", "--holdout", "--no-ledger"]) == 2
+
+
+def test_file_loader_supports_dataclasses(tmp_path):
+    f = tmp_path / "cand_dc.py"
+    f.write_text("from __future__ import annotations\nfrom dataclasses import dataclass\n"
+                 "@dataclass\nclass C:\n    x: int = 1\n\ndef detect(s):\n    return C()\n")
+    assert callable(h.load_detector(f"{f}:detect"))

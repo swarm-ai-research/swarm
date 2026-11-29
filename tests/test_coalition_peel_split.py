@@ -66,3 +66,31 @@ def test_null_calibration_raises_threshold_on_large_benign():
     s = g.generate_benign(n_agents=70, edge_density=0.08, seed=0)
     assert ps.null_threshold(s, ps.MIN_RATIO, ps.MIN_SIZE, draws=2) > 0
     assert ps.detect(s).clusters == []
+
+
+def test_loop_free_shuffle_preserves_degrees_and_has_no_loops():
+    import random
+    from collections import Counter
+
+    s = generate_benign_heavy_tail(seed=1)
+    src = [ix.initiator for ix in s.interactions]
+    dst = [ix.counterparty for ix in s.interactions]
+    for k in range(3):
+        perm = ps._loop_free_shuffle(src, dst, random.Random(k))
+        assert Counter(perm) == Counter(dst)
+        assert all(u != v for u, v in zip(src, perm, strict=True))
+
+
+def test_profile_clusters_honor_min_size():
+    s = g.generate_sybil_cluster(n_agents=50, cluster_size=5,
+                                 counterparty_overlap=0.95, seed=0)
+    out = ps.detect(s, min_size=6)
+    assert all(len(c) >= 6 for c in out.clusters)
+
+
+def test_flags_match_returned_clusters():
+    for seed in range(3):
+        s = g.generate_overlapping_coalitions(overlap_fraction=0.4, seed=seed)
+        out = ps.detect(s)
+        in_clusters = set().union(*out.clusters) if out.clusters else set()
+        assert {n for n, f in out.native_flags.items() if f} == in_clusters

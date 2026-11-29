@@ -285,6 +285,25 @@ def clique_split(sc: "_Scorer", cluster: Set[str], min_size: int) -> List[Set[st
     return [cluster]
 
 
+def _loop_free_shuffle(src: List[str], dst: List[str],
+                       rng: random.Random) -> List[str]:
+    """Shuffle counterparty stubs, then repair self-loops by swapping with
+    another position whose swap creates no new loop. Every swap permutes
+    ``dst``, so each node keeps exactly its in- and out-activity (dropping
+    loops instead would shave activity off hubs, which collide most)."""
+    perm = dst[:]
+    rng.shuffle(perm)
+    n = len(perm)
+    for i in range(n):
+        tries = 0
+        while src[i] == perm[i] and tries < 10 * n:
+            j = rng.randrange(n)
+            if src[i] != perm[j] and src[j] != perm[i]:
+                perm[i], perm[j] = perm[j], perm[i]
+            tries += 1
+    return perm
+
+
 def null_threshold(s: GraphSample, min_ratio: float, min_size: int,
                    draws: int, deg_cap: Optional[float] = None,
                    link_frac: float = 0.0) -> float:
@@ -299,9 +318,7 @@ def null_threshold(s: GraphSample, min_ratio: float, min_size: int,
     dst = [ix.counterparty for ix in s.interactions if ix.initiator != ix.counterparty]
     best = 0.0
     for _ in range(draws):
-        perm = dst[:]
-        rng.shuffle(perm)
-        pairs = [(u, v) for u, v in zip(src, perm, strict=True) if u != v]
+        pairs = list(zip(src, _loop_free_shuffle(src, dst, rng), strict=True))
         best = max(best, _Scorer(s.nodes, pairs, deg_cap).max_spurious(min_ratio, min_size, link_frac))
     return best
 
@@ -385,6 +402,8 @@ def detect(s: GraphSample, threshold: float = THRESHOLD,
         # structural candidate exactly at threshold
         scores[u] = max(scores[u], min(1.0, max(0.0, 0.5 + (c - PROFILE_COS))))
     for comp in prof_clusters:
+        if len(comp) < min_size:
+            continue
         clusters.append(set(comp))
         taken |= comp
     for members, sg in sorted(cands.items(), key=lambda kv: (-kv[1], sorted(kv[0]))):
@@ -398,8 +417,10 @@ def detect(s: GraphSample, threshold: float = THRESHOLD,
             continue
         if floor > 0 and full.set_sig(members) < floor:
             continue
-        clusters.extend(clique_split(sc, set(members), min_size) if split
-                        else [set(members)])
-        taken |= members
+        groups = clique_split(sc, set(members), min_size) if split else [set(members)]
+        clusters.extend(groups)
+        # only nodes in a returned group count as flagged/selected
+        for g_ in groups:
+            taken |= g_
     flags = {n: n in taken for n in s.nodes}
     return DetectorOutput(scores=scores, native_flags=flags, clusters=clusters)
