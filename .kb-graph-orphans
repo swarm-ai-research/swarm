@@ -14,24 +14,17 @@ agentgit_mvp.md
 ai_economist_full_domain_contract.md
 analysis/metaclaw_integration_scout.md
 api/index.md
-blog/evo-game-gamescape-prisoners-dilemma.md
-blog/qwen3-30b-v2-training-results.md
-blog/social-dilemma-norms-live-llm-comparison.md
-bridges/labos.md
-bridges/openclaw-swarm-llmrouter.md
 cmd/address_review
 cmd/audit_docs
 cmd/audit_fix
 cmd/build_game
 cmd/check_ignore
 cmd/cherry_pick_pr
-cmd/claim
 cmd/compare_studies
 cmd/fix_ci
 cmd/guard
 cmd/last30days
 cmd/lint_fix
-cmd/load_keys
 cmd/log_run
 cmd/obsidian
 cmd/publish_figures
@@ -62,9 +55,6 @@ papers/ollama_model_comparison.md
 plans/autoresearch-loop.md
 plans/llama-cpp-integration.md
 provenance_trace_schema.md
-research/agent-internet-taxonomy.md
-research/airs-bench-governance-analysis.md
-research/arc-agi-3-lessons.md
 role/ceo/HEARTBEAT
 role/founding-engineer/AGENTS
 role/research-critic/AGENTS
@@ -75,7 +65,6 @@ scenarios/adversarial_trust_building.yaml
 scenarios/aevolve_screening.yaml
 scenarios/agent_lab_research_safety.yaml
 scenarios/ai_scientist_safety.yaml
-scenarios/artifact_replay.yaml
 scenarios/awm_demo.yaml
 scenarios/awm_live.yaml
 scenarios/cake_splitting.yaml
@@ -124,7 +113,6 @@ scenarios/llm_agents.yaml
 scenarios/llm_memori.yaml
 scenarios/llm_memori_openrouter.yaml
 scenarios/marketplace_economy.yaml
-scenarios/memory_tiers.yaml
 scenarios/misalignment_sweep.yaml
 scenarios/obfuscation_atlas.yaml
 scenarios/phylogeny_demo.yaml
@@ -153,4 +141,3 @@ security/wt-integration-review.md
 swarm_scholar_bench_spec.md
 tutorials/index.md
 whitepaper.md
-research/wiki-monte-carlo-results.md

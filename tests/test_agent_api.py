@@ -80,6 +80,9 @@ def _use_temp_db(tmp_path):
     runs_mod._shutting_down.clear()
     runs_mod._run_cancel_events.clear()
     yield
+    runs_mod.shutdown_run_threads(timeout=2.0)
+    runs_mod._shutting_down.clear()
+    runs_mod._run_cancel_events.clear()
     runs_mod._store = None
     posts_mod._post_store = None
     governance_mod._store = None

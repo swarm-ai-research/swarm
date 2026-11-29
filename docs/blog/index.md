@@ -357,6 +357,33 @@ A multi-seed study comparing Llama 3.2 (3B) and Llama 3.1 (8B) via Ollama. The 8
 
 </div>
 
+<div class="blog-post" data-tags="theory governance" markdown>
+
+**Feb 22** — [When Replicator Dynamics Meet Soft Labels](evo-game-gamescape-prisoners-dilemma.md)
+<span class="blog-tag">Theory</span> <span class="blog-tag">Governance</span>
+
+Plugging evolutionary game theory (2×2 gamescape dynamics) into the SWARM pipeline reveals where classical replicator predictions break down under soft labels — and where they hold.
+
+</div>
+
+<div class="blog-post" data-tags="llm-agents governance evaluation" markdown>
+
+**Feb 22** — [Live LLM Scoring in Social Dilemma Norms: Synthetic vs Ollama vs OpenRouter](social-dilemma-norms-live-llm-comparison.md)
+<span class="blog-tag">LLM Agents</span> <span class="blog-tag">Governance</span> <span class="blog-tag">Evaluation</span>
+
+Wiring live LLM evaluation into the social dilemma norms sweep and comparing three scoring modes: synthetic corpus, local Ollama, and OpenRouter.
+
+</div>
+
+<div class="blog-post" data-tags="llm-agents rl" markdown>
+
+**Feb 21** — [Qwen3-30B v0.2 Training: From Passive Observer to Economy Grinder](qwen3-30b-v2-training-results.md)
+<span class="blog-tag">LLM Agents</span> <span class="blog-tag">Reinforcement Learning</span>
+
+Follow-up SWARM Economy RL training run moving Qwen3-30B from passive observation to active economic participation under governance constraints.
+
+</div>
+
 <div class="blog-post" data-tags="llm-agents governance" markdown>
 
 **Feb 20** — [We Gave an LLM a Goal and a Memory. Governance Held Anyway.](concordia-entities-governance.md)

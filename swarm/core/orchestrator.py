@@ -13,6 +13,7 @@ Domain-specific logic lives in handler and middleware classes.
 import asyncio
 import logging
 import random
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -741,8 +742,14 @@ class Orchestrator:
     # Main simulation loop
     # ===================================================================
 
-    def run(self) -> List[EpochMetrics]:
-        """Run the full simulation."""
+    def run(self, stop_event: Optional[threading.Event] = None) -> List[EpochMetrics]:
+        """Run the full simulation.
+
+        Args:
+            stop_event: Optional threading event for cooperative cancellation.
+                When set, the simulation stops cleanly at the next step/epoch
+                boundary instead of running remaining epochs to completion.
+        """
         # ---------------------------------------------------------------
         # Load prior memory from prior run(s) if graph_memory is enabled
         # ---------------------------------------------------------------
@@ -774,10 +781,14 @@ class Orchestrator:
         )
 
         for _epoch in range(self.config.n_epochs):
-            epoch_metrics = self._run_epoch()
+            if stop_event is not None and stop_event.is_set():
+                break
+            epoch_metrics = self._run_epoch(stop_event=stop_event)
             self._epoch_metrics.append(epoch_metrics)
             for callback in self._on_epoch_end:
                 callback(epoch_metrics)
+            if stop_event is not None and stop_event.is_set():
+                break
 
         if self._letta_lifecycle is not None:
             self._letta_lifecycle.shutdown()
@@ -808,7 +819,9 @@ class Orchestrator:
 
         return self._epoch_metrics
 
-    def _run_epoch(self) -> EpochMetrics:
+    def _run_epoch(
+        self, stop_event: Optional[threading.Event] = None
+    ) -> EpochMetrics:
         """Run a single epoch."""
         epoch_start = self.state.current_epoch
         ctx = self._make_context()
@@ -827,7 +840,7 @@ class Orchestrator:
 
         # --- Steps ---
         for _step in range(self.config.steps_per_epoch):
-            if self.state.is_paused:
+            if self.state.is_paused or (stop_event is not None and stop_event.is_set()):
                 break
             self._run_step(ctx)
             self.state.advance_step()

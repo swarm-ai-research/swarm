@@ -36,7 +36,7 @@ Run SWARM as a service with secure multi-agent orchestration.
 - **Features:** REST API, job queue, containerization
 - **Status:** In development
 
-[Learn more →](openclaw.md)
+[Learn more →](openclaw.md) · [OpenClaw + SWARM + LLMRouter integration example →](openclaw-swarm-llmrouter.md)
 
 ### SWARM-GasTown
 
@@ -127,6 +127,16 @@ Cryptographic trust, reputation tiers, and sybil-resistant admission control via
 - **Status:** Plan
 
 [Learn more →](agentveil.md)
+
+### SWARM-LabOS (Spike)
+
+Toolmaker→Critic screening spike mapping LabOS benchmark tasks into SWARM soft metrics.
+
+- **Purpose:** Evaluate screening behavior on LabOS-style toolmaking tasks
+- **Features:** Reference scenario, example runner, calibration plot
+- **Status:** Spike (SWA-68)
+
+[Learn more →](labos.md)
 
 ## Bridge Architecture
 

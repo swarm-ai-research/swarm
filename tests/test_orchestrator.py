@@ -1,7 +1,9 @@
 """Tests for the Orchestrator simulation engine."""
 
 import json
+import random
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -146,9 +148,9 @@ class TestOrchestratorSimulation:
         )
         orchestrator = Orchestrator(config=config)
 
-        # Add multiple agents
+        # Add multiple agents with deterministic RNGs so the test never flakes
         for i in range(3):
-            agent = HonestAgent(agent_id=f"honest_{i}")
+            agent = HonestAgent(agent_id=f"honest_{i}", rng=random.Random(42 + i))
             orchestrator.register_agent(agent)
 
         metrics = orchestrator.run()
@@ -156,6 +158,23 @@ class TestOrchestratorSimulation:
         assert len(metrics) == 3
         # Should have some activity
         assert any(m.total_posts > 0 or m.total_interactions > 0 for m in metrics)
+
+    def test_run_respects_stop_event_for_cooperative_cancellation(self):
+        """Setting stop_event stops Orchestrator.run() before completing all epochs."""
+        config = OrchestratorConfig(
+            n_epochs=50,
+            steps_per_epoch=5,
+            seed=42,
+        )
+        orchestrator = Orchestrator(config=config)
+        orchestrator.register_agent(HonestAgent(agent_id="honest_0", rng=random.Random(42)))
+
+        stop_event = threading.Event()
+        orchestrator.on_epoch_end(lambda _m: stop_event.set())
+
+        metrics = orchestrator.run(stop_event=stop_event)
+
+        assert len(metrics) == 1
 
     def test_run_mixed_agent_types(self):
         """Test running simulation with mixed agent types."""
