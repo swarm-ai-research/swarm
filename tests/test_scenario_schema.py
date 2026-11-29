@@ -126,3 +126,54 @@ def test_unknown_top_level_key_warns_by_default_and_fails_in_strict_mode(
 
     with pytest.raises(ValidationError, match="custom_bridge_section"):
         validate_scenario_config(payload, strict=True)
+
+
+def test_epochs_alias_normalizes_to_runtime_n_epochs(tmp_path):
+    payload = _minimal_valid_scenario()
+    payload["simulation"] = {"epochs": 20, "steps_per_epoch": 3, "seed": 7}
+    path = tmp_path / "epochs_alias.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    scenario = load_scenario(path)
+    assert scenario.orchestrator_config.n_epochs == 20
+
+    # Conflicting n_epochs and epochs must fail validation.
+    payload["simulation"]["n_epochs"] = 10
+    with pytest.raises(ValidationError, match="Conflicting"):
+        validate_scenario_config(payload)
+
+
+def test_explicit_null_sections_and_rate_limits_rejected(tmp_path):
+    for bad_key in ("agents", "simulation", "outputs"):
+        payload = _minimal_valid_scenario()
+        payload[bad_key] = None
+        with pytest.raises(ValidationError, match=bad_key):
+            validate_scenario_config(payload)
+
+    payload = _minimal_valid_scenario()
+    payload["rate_limits"] = {"posts_per_epoch": None}
+    with pytest.raises(ValidationError, match="posts_per_epoch"):
+        validate_scenario_config(payload)
+
+    payload = _minimal_valid_scenario()
+    payload["network"] = {"enabled": True, "topology": None}
+    with pytest.raises(ValidationError, match="topology"):
+        validate_scenario_config(payload)
+
+    payload = _minimal_valid_scenario()
+    payload["network"] = {"enabled": True, "topology": "small_world", "params": {"k_neigbors": 8}}
+    with pytest.raises(ValidationError, match="k_neigbors"):
+        validate_scenario_config(payload)
+
+
+def test_coerced_numeric_fields_reach_loader(tmp_path):
+    payload = _minimal_valid_scenario()
+    payload["agents"] = [{"type": "honest", "count": "2"}]
+    payload["rate_limits"] = {"posts_per_epoch": "7"}
+    path = tmp_path / "coerced.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+
+    scenario = load_scenario(path)
+    assert scenario.agent_specs[0]["count"] == 2
+    assert isinstance(scenario.agent_specs[0]["count"], int)
+    assert scenario.rate_limits.posts_per_epoch == 7

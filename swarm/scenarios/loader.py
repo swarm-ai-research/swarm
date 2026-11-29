@@ -1215,8 +1215,9 @@ def load_scenario(path: Path) -> ScenarioConfig:
         ValueError: If config validation fails
     """
     with open(path) as f:
-        data = yaml.safe_load(f)
-    validate_scenario_config(data)
+        raw_data = yaml.safe_load(f)
+    validated = validate_scenario_config(raw_data)
+    data = validated.model_dump(exclude_unset=True)
 
     # Parse component configs
     governance_config = parse_governance_config(data.get("governance", {}))

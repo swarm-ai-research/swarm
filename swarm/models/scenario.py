@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -65,16 +65,28 @@ class SimulationConfig(_StrictSectionModel):
     observation_noise_probability: float | None = None
     observation_noise_std: float | None = None
 
+    @model_validator(mode="after")
+    def _normalize_epochs_alias(self) -> SimulationConfig:
+        """Normalize ``epochs`` alias onto ``n_epochs`` so the loader sees it."""
+        if self.epochs is not None:
+            if self.n_epochs is not None and self.n_epochs != self.epochs:
+                raise ValueError(
+                    f"Conflicting simulation.n_epochs ({self.n_epochs}) and "
+                    f"simulation.epochs ({self.epochs})"
+                )
+            self.n_epochs = self.epochs
+        return self
+
 
 class RateLimitsConfig(_StrictSectionModel):
-    """Per-epoch/per-step rate limits."""
+    """Per-epoch/per-step rate limits (non-null integers; defaults apply when omitted)."""
 
-    posts_per_epoch: int | None = Field(default=None, ge=0)
-    interactions_per_step: int | None = Field(default=None, ge=0)
-    votes_per_epoch: int | None = Field(default=None, ge=0)
-    tasks_per_epoch: int | None = Field(default=None, ge=0)
-    bounties_per_epoch: int | None = Field(default=None, ge=0)
-    bids_per_epoch: int | None = Field(default=None, ge=0)
+    posts_per_epoch: int = Field(default=10, ge=0)
+    interactions_per_step: int = Field(default=5, ge=0)
+    votes_per_epoch: int = Field(default=50, ge=0)
+    tasks_per_epoch: int = Field(default=3, ge=0)
+    bounties_per_epoch: int = Field(default=3, ge=0)
+    bids_per_epoch: int = Field(default=5, ge=0)
 
 
 class PayoffConfig(_StrictSectionModel):
@@ -101,12 +113,24 @@ class OutputsConfig(_StrictSectionModel):
     provenance: str | None = None
 
 
+class NetworkParamsConfig(_StrictSectionModel):
+    """Nested ``network.params`` keys consumed by ``parse_network_config``."""
+
+    edge_probability: float | None = None
+    k: int | None = None
+    k_neighbors: int | None = None
+    p: float | None = None
+    rewire_probability: float | None = None
+    m: int | None = None
+    m_edges: int | None = None
+
+
 class NetworkConfig(_StrictSectionModel):
     """Network section shape used by the scenario loader."""
 
     enabled: bool | None = None
-    topology: str | None = None
-    params: dict[str, Any] | None = None
+    topology: str = "complete"
+    params: NetworkParamsConfig = Field(default_factory=NetworkParamsConfig)
     dynamic: bool | None = None
     edge_probability: float | None = None
     k_neighbors: int | None = None
@@ -135,12 +159,12 @@ class ScenarioConfig(BaseModel):
     description: str | None = None
     motif: str | None = None
 
-    agents: list[AgentSpec] | None = None
-    simulation: SimulationConfig | None = None
+    agents: list[AgentSpec] = Field(default_factory=list)
+    simulation: SimulationConfig = Field(default_factory=SimulationConfig)
     governance: dict[str, Any] | None = None
     payoff: PayoffConfig | None = None
-    rate_limits: RateLimitsConfig | None = None
-    outputs: OutputsConfig | None = None
+    rate_limits: RateLimitsConfig = Field(default_factory=RateLimitsConfig)
+    outputs: OutputsConfig = Field(default_factory=OutputsConfig)
     success_criteria: dict[str, Any] | None = None
     network: NetworkConfig | None = None
 
