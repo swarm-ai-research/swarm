@@ -73,18 +73,40 @@ def _pair_counts(pairs: List[Tuple[str, str]]) -> Tuple[Dict[str, Dict[str, floa
 
 
 class _Scorer:
-    def __init__(self, nodes: List[str], pairs: List[Tuple[str, str]]) -> None:
+    def __init__(self, nodes: List[str], pairs: List[Tuple[str, str]],
+                 deg_cap: Optional[float] = None) -> None:
         self.w, self.deg, self.two_m = _pair_counts(pairs)
         self.nodes = [n for n in nodes if self.deg.get(n, 0) > 0]
+        if deg_cap is not None:
+            # expectation side only: a pair contributes <= deg_cap to each
+            # endpoint's activity, so repeated coalition traffic cannot
+            # inflate its own members' expected counts
+            self.set_background({u: sum(min(x, deg_cap) for x in nb.values())
+                                 for u, nb in self.w.items()})
+
+    def set_background(self, deg: Dict[str, float]) -> None:
+        self.deg = defaultdict(float, deg)
+        self.two_m = sum(self.deg.values())
 
     @classmethod
-    def from_sample(cls, s: GraphSample) -> "_Scorer":
-        return cls(s.nodes, [(ix.initiator, ix.counterparty) for ix in s.interactions])
+    def from_sample(cls, s: GraphSample, deg_cap: Optional[float] = None) -> "_Scorer":
+        return cls(s.nodes, [(ix.initiator, ix.counterparty) for ix in s.interactions],
+                   deg_cap)
 
-    def max_spurious(self, min_ratio: float, min_size: int) -> float:
+    def set_sig(self, members: FrozenSet[str]) -> float:
+        ms = sorted(members)
+        o = e = 0.0
+        for i, u in enumerate(ms):
+            for v in ms[i + 1:]:
+                o += self.w.get(u, {}).get(v, 0.0)
+                e += self.lam(u, v)
+        return self.sig(o, e)
+
+    def max_spurious(self, min_ratio: float, min_size: int,
+                     link_frac: float = 0.0) -> float:
         best = 0.0
         for n in self.nodes:
-            members, sg = self.grow_peel(n, min_ratio)
+            members, sg = self.grow_peel(n, min_ratio, link_frac)
             if len(members) >= min_size:
                 best = max(best, sg)
         return best
@@ -108,7 +130,12 @@ class _Scorer:
         o, e = self.contrib(v, members)
         return o / e if e > 0 else 0.0
 
-    def grow_peel(self, seed: str, min_ratio: float) -> Tuple[FrozenSet[str], float]:
+    def links(self, v: str, members: Set[str]) -> int:
+        wv = self.w.get(v, {})
+        return sum(1 for u in members if u in wv)
+
+    def grow_peel(self, seed: str, min_ratio: float,
+                  link_frac: float = 0.0) -> Tuple[FrozenSet[str], float]:
         members: Set[str] = {seed}
         obs = exp = 0.0
         best = 0.0
@@ -119,6 +146,10 @@ class _Scorer:
                 o, e = self.contrib(v, members)
                 # density rule: a joiner must itself carry >= min_ratio excess
                 if e <= 0 or o / e < min_ratio:
+                    continue
+                # link rule: coalitions are near-cliques, hub stars are not —
+                # a joiner must touch >= link_frac of the current members
+                if self.links(v, members) < link_frac * len(members):
                     continue
                 sg = self.sig(obs + o, exp + e)
                 if sg > pick_sig:
@@ -136,6 +167,13 @@ class _Scorer:
             rest = members - {weakest}
             o, e = self.contrib(weakest, rest)
             sg = self.sig(obs - o, exp - e)
+            loose = min(sorted(members), key=lambda v: self.links(v, members - {v}))
+            if self.links(loose, members - {loose}) < link_frac * (len(members) - 1):
+                weakest, rest = loose, members - {loose}
+                o, e = self.contrib(weakest, rest)
+                sg = self.sig(obs - o, exp - e)
+                members, obs, exp, best = rest, obs - o, exp - e, sg
+                continue
             if self.ratio(weakest, rest) < min_ratio or sg > best:
                 members, obs, exp, best = rest, obs - o, exp - e, sg
             else:
@@ -248,7 +286,8 @@ def clique_split(sc: "_Scorer", cluster: Set[str], min_size: int) -> List[Set[st
 
 
 def null_threshold(s: GraphSample, min_ratio: float, min_size: int,
-                   draws: int) -> float:
+                   draws: int, deg_cap: Optional[float] = None,
+                   link_frac: float = 0.0) -> float:
     """Best structural significance the search finds on degree-preserving
     rewirings of this graph (counterparty stubs shuffled, so every node keeps
     its in/out activity but coalition structure is destroyed). Searching
@@ -263,25 +302,64 @@ def null_threshold(s: GraphSample, min_ratio: float, min_size: int,
         perm = dst[:]
         rng.shuffle(perm)
         pairs = [(u, v) for u, v in zip(src, perm, strict=True) if u != v]
-        best = max(best, _Scorer(s.nodes, pairs).max_spurious(min_ratio, min_size))
+        best = max(best, _Scorer(s.nodes, pairs, deg_cap).max_spurious(min_ratio, min_size, link_frac))
     return best
+
+
+_DEFAULT = object()
+# Expectation side: each pair contributes <= DEG_CAP to an endpoint's
+# activity. Shared coalition members' repeat traffic otherwise inflates their
+# own expected counts (member ratios 2.5-2.9 < MIN_RATIO at 40% overlap).
+DEG_CAP: Optional[float] = 1.0
+# A member must interact with >= LINK_FRAC of the other members: coalitions
+# are near-cliques, while the cap makes hub-centred stars look significant.
+LINK_FRAC = 0.5
+# With capped degrees, a cluster must also reach this significance under the
+# full-activity expectation: groups of moderately active agents that route
+# through big hubs look excessive once the hubs' repeat traffic is capped,
+# but are explained by activity (heavy-tail null: full sig 4-10.5).
+FULL_SIG_FLOOR = 12.0  # dev grid {0,8,10,12}: 10 passes at heavy-tail FP 0.037, 12 gives margin (0.010)
+
+
+def _search(sc: _Scorer, min_ratio: float, link_frac: float) -> Dict[FrozenSet[str], float]:
+    cands: Dict[FrozenSet[str], float] = {}
+    for n in sc.nodes:
+        members, sg = sc.grow_peel(n, min_ratio, link_frac)
+        if len(members) >= 2:
+            cands[members] = max(cands.get(members, 0.0), sg)
+    return cands
+
+
+def _select(cands: Dict[FrozenSet[str], float], threshold: float,
+            min_size: int) -> List[Set[str]]:
+    out: List[Set[str]] = []
+    taken: Set[str] = set()
+    for members, sg in sorted(cands.items(), key=lambda kv: (-kv[1], sorted(kv[0]))):
+        if sg < threshold or len(members) < min_size or len(members - taken) < min_size:
+            continue
+        out.append(set(members))
+        taken |= members
+    return out
 
 
 def detect(s: GraphSample, threshold: float = THRESHOLD,
            min_size: int = MIN_SIZE, min_ratio: Optional[float] = None,
            profile_cos: Optional[float] = None,
-           split: bool = True, null_draws: Optional[int] = None) -> DetectorOutput:
+           split: bool = True, null_draws: Optional[int] = None,
+           deg_cap: object = _DEFAULT,
+           link_frac: Optional[float] = None,
+           full_sig_floor: Optional[float] = None) -> DetectorOutput:
     if min_ratio is None:
         min_ratio = MIN_RATIO
-    sc = _Scorer.from_sample(s)
+    if deg_cap is _DEFAULT:
+        deg_cap = DEG_CAP
+    lf = LINK_FRAC if link_frac is None else link_frac
+    sc = _Scorer.from_sample(s, deg_cap)  # type: ignore[arg-type]
     draws = NULL_DRAWS if null_draws is None else null_draws
     if draws > 0:
-        threshold = max(threshold, null_threshold(s, min_ratio, min_size, draws))
-    cands: Dict[FrozenSet[str], float] = {}
-    for n in sc.nodes:
-        members, sg = sc.grow_peel(n, min_ratio)
-        if len(members) >= 2:
-            cands[members] = max(cands.get(members, 0.0), sg)
+        threshold = max(threshold, null_threshold(
+            s, min_ratio, min_size, draws, deg_cap, lf))  # type: ignore[arg-type]
+    cands = _search(sc, min_ratio, lf)
 
     # node score: best significance of any candidate containing it
     node_sig: Dict[str, float] = dict.fromkeys(s.nodes, 0.0)
@@ -292,6 +370,23 @@ def detect(s: GraphSample, threshold: float = THRESHOLD,
 
     clusters: List[Set[str]] = []
     taken: Set[str] = set()
+    # sybil branch first: a shared-profile group explains its members' traffic
+    # to their common targets, so the structural pass below must not claim
+    # sybil+target bipartite sets ahead of it (profile uses full-activity
+    # downweighting regardless of the cap)
+    full = sc if deg_cap is None else _Scorer.from_sample(s)
+    floor = FULL_SIG_FLOOR if full_sig_floor is None else full_sig_floor
+    prof_sc = full
+    prof_score, prof_clusters = _profile_clusters(
+        prof_sc, prof_sc.nodes, PROFILE_COS if profile_cos is None else profile_cos,
+        PROFILE_SUPPORT)
+    for u, c in prof_score.items():
+        # cosine at the floor maps to 0.5, i.e. the same level as a
+        # structural candidate exactly at threshold
+        scores[u] = max(scores[u], min(1.0, max(0.0, 0.5 + (c - PROFILE_COS))))
+    for comp in prof_clusters:
+        clusters.append(set(comp))
+        taken |= comp
     for members, sg in sorted(cands.items(), key=lambda kv: (-kv[1], sorted(kv[0]))):
         if sg < threshold or len(members) < min_size:
             continue
@@ -301,21 +396,10 @@ def detect(s: GraphSample, threshold: float = THRESHOLD,
         # re-discoveries of a found cluster still are
         if len(members - taken) < min_size:
             continue
+        if floor > 0 and full.set_sig(members) < floor:
+            continue
         clusters.extend(clique_split(sc, set(members), min_size) if split
                         else [set(members)])
         taken |= members
-    # sybil branch: profile clusters among nodes the structural pass left
-    prof_score, prof_clusters = _profile_clusters(
-        sc, sc.nodes, PROFILE_COS if profile_cos is None else profile_cos,
-        PROFILE_SUPPORT)
-    for u, c in prof_score.items():
-        # cosine at the floor maps to 0.5, i.e. the same level as a
-        # structural candidate exactly at threshold
-        scores[u] = max(scores[u], min(1.0, max(0.0, 0.5 + (c - PROFILE_COS))))
-    for comp in prof_clusters:
-        if comp & taken:
-            continue
-        clusters.append(set(comp))
-        taken |= comp
     flags = {n: n in taken for n in s.nodes}
     return DetectorOutput(scores=scores, native_flags=flags, clusters=clusters)
