@@ -47,8 +47,11 @@ rejects):
 * ``null_fp_rate`` — fraction of nodes flagged at the native cutoff on the
   null families (uniform benign, and a heavy-tailed-activity benign that
   mirrors the activity null from #645) must stay ``<= max(baseline,
-  fp_cap)``. This is what stops "return many small clusters and let greedy
-  matching find lucky overlaps".
+  fp_cap)`` **for each null family separately** (``null_fp:<family>``), plus
+  the same bound on the mean. This is what stops "return many small clusters
+  and let greedy matching find lucky overlaps". (Metric v2 originally
+  bounded only the mean, which let a 0.103 heavy-tail rate hide behind two
+  clean nulls; per-family bounds were added when that happened.)
 * ``errors`` — a detector that raises on any sample is rejected (errors score
   as recovery 0 / AUC 0.5, never as a skipped NaN).
 
@@ -383,7 +386,16 @@ def evaluate(cand: PanelScores, base: PanelScores, cfg: HarnessConfig) -> Dict[s
                          cs[metric] >= limit, f">= baseline - {tol}")
 
     fp_limit = max(bs["null_fp_rate"], cfg.fp_cap)
-    guards = [
+    per_null = [
+        Guardrail(f"null_fp:{cell}", cs["per_cell"][cell]["fp_rate"],
+                  bs["per_cell"][cell]["fp_rate"],
+                  max(bs["per_cell"][cell]["fp_rate"], cfg.fp_cap),
+                  cs["per_cell"][cell]["fp_rate"]
+                  <= max(bs["per_cell"][cell]["fp_rate"], cfg.fp_cap),
+                  f"<= max(baseline, {cfg.fp_cap})")
+        for cell in dict.fromkeys(x.cell for x in cand.null)
+    ]
+    guards = per_null + [
         floor("overlap_auc", cfg.auc_tolerance),
         floor("single_coalition_recovery", cfg.recovery_tolerance),
         floor("single_coalition_auc", cfg.auc_tolerance),

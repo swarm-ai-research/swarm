@@ -151,3 +151,18 @@ def test_overlapping_oracle_hits_ceiling():
     for seed in range(5):
         s = h.gsr.generate_overlapping_coalitions(overlap_fraction=0.4, seed=seed)
         assert h.score_sample(generative_oracle, "x", s).recovery == pytest.approx(1.0)
+
+
+def test_one_bad_null_family_is_rejected_even_if_mean_passes(monkeypatch):
+    def hub_flagger(s):
+        out = oracle(s)
+        if s.family == "benign_heavy_tail":  # flag 10% of nodes on one null only
+            k = len(s.nodes) // 10
+            out.native_flags.update(dict.fromkeys(s.nodes[:k], True))
+        return out
+
+    _patch(monkeypatch, hub_flagger=hub_flagger, oracle=oracle)
+    r = h.run("hub_flagger", "oracle", CFG)
+    failed = {g["name"] for g in r["guardrails"] if not g["passed"]}
+    assert "null_fp:benign_heavy_tail" in failed
+    assert "null_fp_rate" not in failed  # mean alone would have passed
