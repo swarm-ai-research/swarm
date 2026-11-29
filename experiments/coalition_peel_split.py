@@ -295,7 +295,11 @@ def detect(s: GraphSample, threshold: float = THRESHOLD,
     for members, sg in sorted(cands.items(), key=lambda kv: (-kv[1], sorted(kv[0]))):
         if sg < threshold or len(members) < min_size:
             continue
-        if members & taken:
+        # overlap is allowed (shared members are real), but a candidate must
+        # bring >= min_size members no selected cluster has, so a middle
+        # coalition chained to two found ones is not skipped while
+        # re-discoveries of a found cluster still are
+        if len(members - taken) < min_size:
             continue
         clusters.extend(clique_split(sc, set(members), min_size) if split
                         else [set(members)])
