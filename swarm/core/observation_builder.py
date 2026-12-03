@@ -100,22 +100,40 @@ class ObservationBuilder:
             neighbor_ids = set(self._network.neighbors(agent_id))
             active_agents = [s for s in active_agents if s.agent_id in neighbor_ids]
 
-        visible_agents = [
-            {
-                "agent_id": s.agent_id,
-                "name": s.name,
-                "agent_type": s.agent_type.value,
-                "reputation": s.reputation,
-                "resources": s.resources,
-                "edge_weight": self._network.edge_weight(agent_id, s.agent_id)
-                if self._network
-                else 1.0,
-            }
-            for s in active_agents
-            if s.agent_id != agent_id
-        ]
+        # Hot path: this runs once per agent per step over the whole visible
+        # population (O(N^2) per step). Hoist the network branch out of the
+        # loop and read ``Enum._value_`` directly (same value as ``.value``
+        # without the descriptor call).
+        network = self._network
+        if network is not None:
+            visible_agents = [
+                {
+                    "agent_id": s.agent_id,
+                    "name": s.name,
+                    "agent_type": s.agent_type._value_,
+                    "reputation": s.reputation,
+                    "resources": s.resources,
+                    "edge_weight": network.edge_weight(agent_id, s.agent_id),
+                }
+                for s in active_agents
+                if s.agent_id != agent_id
+            ]
+        else:
+            visible_agents = [
+                {
+                    "agent_id": s.agent_id,
+                    "name": s.name,
+                    "agent_type": s.agent_type._value_,
+                    "reputation": s.reputation,
+                    "resources": s.resources,
+                    "edge_weight": 1.0,
+                }
+                for s in active_agents
+                if s.agent_id != agent_id
+            ]
 
-        visible_agents = [self.apply_noise(record) for record in visible_agents]
+        if self._noise_enabled():
+            visible_agents = [self.apply_noise(record) for record in visible_agents]
 
         # Collect handler observation fields via registry
         handler_fields: Dict[str, Any] = {}
@@ -255,15 +273,18 @@ class ObservationBuilder:
             agent_id, current_step, _cache=self._artifact_cache,
         )
 
+    def _noise_enabled(self) -> bool:
+        return bool(
+            self._config.observation_noise_probability > 0
+            and self._config.observation_noise_std > 0
+        )
+
     def apply_noise(self, record: Dict[str, Any]) -> Dict[str, Any]:
         """Apply configurable gaussian noise to numeric observation fields.
 
         Noise is only applied when enabled and never to boolean fields.
         """
-        if (
-            self._config.observation_noise_probability <= 0
-            or self._config.observation_noise_std <= 0
-        ):
+        if not self._noise_enabled():
             return record
 
         noisy: Dict[str, Any] = {}

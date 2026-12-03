@@ -13,6 +13,7 @@ from typing import Any, Dict, FrozenSet
 
 from swarm.core.handler import Handler, HandlerActionResult
 from swarm.logging.event_bus import EventBus
+from swarm.models.agent import AgentType
 from swarm.models.events import Event, EventType
 
 logger = logging.getLogger(__name__)
@@ -87,10 +88,14 @@ class TierraHandler(Handler):
 
     def _living_tierra_agents(self, state: Any) -> list:
         """Return list of living Tierra agent IDs."""
+        # Hot path (called every step over the whole population): compare the
+        # enum by identity and read the frozen set directly instead of going
+        # through Enum.value / is_agent_frozen per agent.
+        frozen = state.frozen_agents
+        tierra = AgentType.TIERRA
         return [
             aid for aid, ast in state.agents.items()
-            if ast.agent_type.value == "tierra"
-            and self._is_alive(aid, state)
+            if ast.agent_type is tierra and aid not in frozen
         ]
 
     # ------------------------------------------------------------------
