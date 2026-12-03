@@ -3,11 +3,15 @@
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
+from operator import attrgetter
 from typing import Dict, List, Optional, Set
 
 from swarm.env.artifact_registry import ArtifactRegistry
 from swarm.models.agent import AgentState, AgentType
 from swarm.models.interaction import SoftInteraction
+
+_REPUTATION = attrgetter("reputation")
+_RESOURCES = attrgetter("resources")
 
 
 @dataclass
@@ -289,23 +293,28 @@ class EnvState:
         Returns:
             Dictionary with epoch statistics
         """
-        active_agents = self.get_active_agents()
+        # Called once per agent per step by ObservationBuilder, so this is a
+        # hot path (O(N) per call, O(N^2) per step). Use C-level map/attrgetter
+        # with the same builtin sum() so results stay bit-identical.
+        agents = self.agents.values()
+        n_frozen = sum(1 for aid in self.frozen_agents if aid in self.agents)
+        n_active = len(self.agents) - n_frozen
         return {
             "simulation_id": self.simulation_id,
             "epoch": self.current_epoch,
             "step": self.current_step,
             "total_agents": len(self.agents),
-            "active_agents": len(active_agents),
+            "active_agents": n_active,
             "frozen_agents": len(self.frozen_agents),
             "pending_proposals": len(self.pending_proposals),
             "completed_interactions": len(self.completed_interactions),
             "is_paused": self.is_paused,
             "avg_reputation": (
-                sum(a.reputation for a in self.agents.values()) / len(self.agents)
+                sum(map(_REPUTATION, agents)) / len(self.agents)
                 if self.agents
                 else 0.0
             ),
-            "total_resources": sum(a.resources for a in self.agents.values()),
+            "total_resources": sum(map(_RESOURCES, agents)),
         }
 
     def to_dict(self) -> Dict:

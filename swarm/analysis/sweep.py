@@ -1,10 +1,14 @@
 """Parameter sweep for batch simulations."""
 
+import copy
 import csv
 import itertools
+import multiprocessing
+import os
+from concurrent.futures import FIRST_EXCEPTION, ProcessPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from swarm.core.orchestrator import Orchestrator
 from swarm.governance.config import GovernanceConfig
@@ -38,6 +42,11 @@ class SweepConfig:
 
     # Random seed base (incremented for each run)
     seed_base: Optional[int] = 42
+
+    # Worker processes. 1 = serial in-process (default); N > 1 = N processes;
+    # 0 or negative = one per CPU. Results are identical and in the same order
+    # either way: each run is fully determined by (base_scenario, params, seed).
+    n_jobs: int = 1
 
     def add_parameter(self, name: str, values: List[Any]) -> "SweepConfig":
         """Add a parameter to sweep (fluent API)."""
@@ -302,6 +311,47 @@ def _extract_results(
     return result
 
 
+def _run_sweep_task(
+    base_scenario: ScenarioConfig,
+    params: Dict[str, Any],
+    run_index: int,
+    seed: Optional[int],
+) -> SweepResult:
+    """Build and run one sweep cell. Shared by the serial and parallel paths."""
+    scenario = copy.deepcopy(base_scenario)
+    scenario = _apply_params(scenario, params)
+    if seed is not None:
+        scenario.orchestrator_config.seed = seed
+
+    orchestrator = build_orchestrator(scenario)
+    orchestrator.run()
+    return _extract_results(orchestrator, params, run_index, seed or 0)
+
+
+def _resolve_n_jobs(n_jobs: int) -> int:
+    """Map the ``n_jobs`` setting to a worker count (<= 0 means all CPUs)."""
+    if n_jobs >= 1:
+        return n_jobs
+    return os.cpu_count() or 1
+
+
+# Per-worker copy of the base scenario, set once by the pool initializer so
+# it is pickled once per worker rather than once per task.
+_WORKER_BASE_SCENARIO: Optional[ScenarioConfig] = None
+
+
+def _init_sweep_worker(base_scenario: ScenarioConfig) -> None:
+    global _WORKER_BASE_SCENARIO
+    _WORKER_BASE_SCENARIO = base_scenario
+
+
+def _sweep_worker_run(
+    params: Dict[str, Any], run_index: int, seed: Optional[int]
+) -> SweepResult:
+    assert _WORKER_BASE_SCENARIO is not None, "sweep worker not initialized"
+    return _run_sweep_task(_WORKER_BASE_SCENARIO, params, run_index, seed)
+
+
 class SweepRunner:
     """Runs parameter sweeps over simulations."""
 
@@ -325,12 +375,32 @@ class SweepRunner:
         """
         Execute the parameter sweep.
 
+        With ``config.n_jobs != 1`` runs execute in worker processes (spawn
+        start method, so behaviour matches macOS and Linux). Results come back
+        in the same order, with the same seeds, as a serial run. The progress
+        callback is still called in this process, but in completion order
+        rather than submission order.
+
         Returns:
             List of results for each run
         """
-        self.results = []
+        tasks = self._plan_runs()
+        total_runs = len(tasks)
+        n_workers = min(_resolve_n_jobs(self.config.n_jobs), total_runs)
 
-        # Generate all parameter combinations
+        if n_workers <= 1:
+            self.results = []
+            for current_run, (params, run_idx, seed) in enumerate(tasks, start=1):
+                if self.progress_callback:
+                    self.progress_callback(current_run, total_runs, params)
+                self.results.append(self._run_single(params, run_idx, seed))
+            return self.results
+
+        self.results = self._run_parallel(tasks, n_workers)
+        return self.results
+
+    def _plan_runs(self) -> List[Tuple[Dict[str, Any], int, Optional[int]]]:
+        """Enumerate (params, run_index, seed) for every run, in serial order."""
         if self.config.parameters:
             param_names = [p.name for p in self.config.parameters]
             param_values = [p.values for p in self.config.parameters]
@@ -339,31 +409,54 @@ class SweepRunner:
             param_names = []
             combinations = [()]
 
-        total_runs = self.config.total_runs()
+        tasks: List[Tuple[Dict[str, Any], int, Optional[int]]] = []
         current_run = 0
-
         for combo in combinations:
             params = dict(zip(param_names, combo, strict=True))
-
             for run_idx in range(self.config.runs_per_config):
                 current_run += 1
-
-                # Calculate seed
                 seed = (
                     self.config.seed_base + current_run
                     if self.config.seed_base
                     else None
                 )
+                tasks.append((params, run_idx, seed))
+        return tasks
 
-                # Progress callback
-                if self.progress_callback:
-                    self.progress_callback(current_run, total_runs, params)
-
-                # Run simulation
-                result = self._run_single(params, run_idx, seed)
-                self.results.append(result)
-
-        return self.results
+    def _run_parallel(
+        self,
+        tasks: List[Tuple[Dict[str, Any], int, Optional[int]]],
+        n_workers: int,
+    ) -> List[SweepResult]:
+        """Run tasks across worker processes, preserving task order."""
+        results: List[Optional[SweepResult]] = [None] * len(tasks)
+        ctx = multiprocessing.get_context("spawn")
+        executor = ProcessPoolExecutor(
+            max_workers=n_workers,
+            mp_context=ctx,
+            initializer=_init_sweep_worker,
+            initargs=(self.config.base_scenario,),
+        )
+        try:
+            futures = {
+                executor.submit(_sweep_worker_run, params, run_idx, seed): i
+                for i, (params, run_idx, seed) in enumerate(tasks)
+            }
+            pending = set(futures)
+            completed = 0
+            while pending:
+                done, pending = wait(pending, return_when=FIRST_EXCEPTION)
+                for fut in done:
+                    i = futures[fut]
+                    results[i] = fut.result()  # re-raises a worker's exception
+                    completed += 1
+                    if self.progress_callback:
+                        self.progress_callback(completed, len(tasks), tasks[i][0])
+        except BaseException:
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        executor.shutdown(wait=True)
+        return [r for r in results if r is not None]
 
     def _run_single(
         self,
@@ -372,24 +465,7 @@ class SweepRunner:
         seed: Optional[int],
     ) -> SweepResult:
         """Run a single simulation with given parameters."""
-        # Deep copy the base scenario
-        import copy
-
-        scenario = copy.deepcopy(self.config.base_scenario)
-
-        # Apply parameter overrides
-        scenario = _apply_params(scenario, params)
-
-        # Set seed
-        if seed is not None:
-            scenario.orchestrator_config.seed = seed
-
-        # Build and run
-        orchestrator = build_orchestrator(scenario)
-        orchestrator.run()
-
-        # Extract results
-        return _extract_results(orchestrator, params, run_index, seed or 0)
+        return _run_sweep_task(self.config.base_scenario, params, run_index, seed)
 
     # Canonical column names expected by downstream tools (/stats, /plot, papers).
     # Maps internal SweepResult field names → canonical names.
@@ -482,6 +558,7 @@ def quick_sweep(
     values: List[Any],
     runs_per_config: int = 1,
     seed_base: int = 42,
+    n_jobs: int = 1,
 ) -> List[SweepResult]:
     """
     Convenience function for single-parameter sweep.
@@ -492,6 +569,7 @@ def quick_sweep(
         values: Values to test
         runs_per_config: Runs per parameter value
         seed_base: Base random seed
+        n_jobs: Worker processes (1 = serial, <= 0 = one per CPU)
 
     Returns:
         List of sweep results
@@ -501,6 +579,7 @@ def quick_sweep(
         parameters=[SweepParameter(name=param_name, values=values)],
         runs_per_config=runs_per_config,
         seed_base=seed_base,
+        n_jobs=n_jobs,
     )
     runner = SweepRunner(config)
     return runner.run()

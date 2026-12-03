@@ -60,6 +60,14 @@ def main():
         default=2,
         help="Number of runs per parameter config",
     )
+    parser.add_argument(
+        "--jobs",
+        "-j",
+        type=int,
+        default=1,
+        help="Worker processes (1 = serial, 0 = one per CPU). Results are "
+        "identical to a serial run; only progress lines arrive out of order.",
+    )
     args = parser.parse_args()
 
     print("=" * 60)
@@ -90,6 +98,7 @@ def main():
         ],
         runs_per_config=args.runs_per_config,
         seed_base=args.seed_base,
+        n_jobs=args.jobs,
     )
 
     print(f"  Parameters: {len(sweep_config.parameters)}")
@@ -97,6 +106,7 @@ def main():
         print(f"    - {p.name}: {p.values}")
     print(f"  Runs per config: {sweep_config.runs_per_config}")
     print(f"  Total runs: {sweep_config.total_runs()}")
+    print(f"  Jobs: {args.jobs if args.jobs >= 1 else 'all CPUs'}")
     print()
 
     # Run sweep

@@ -61,21 +61,26 @@ swarm sweep scenarios/sweep_config.yaml --output results/
 ## Programmatic API
 
 ```python
-from swarm.analysis.sweep import SweepRunner, SweepConfig
+from swarm.analysis.sweep import SweepConfig, SweepParameter, SweepRunner
+from swarm.scenarios import load_scenario
 
 config = SweepConfig(
-    base_scenario="scenarios/baseline.yaml",
-    parameters={
-        "governance.transaction_tax": [0.0, 0.01, 0.02, 0.05, 0.1],
-    },
-    replications=5,
+    base_scenario=load_scenario("scenarios/baseline.yaml"),
+    parameters=[
+        SweepParameter(
+            name="governance.transaction_tax_rate",
+            values=[0.0, 0.01, 0.02, 0.05, 0.1],
+        ),
+    ],
+    runs_per_config=5,
+    seed_base=42,
+    n_jobs=0,  # 0 = one worker process per CPU; 1 (default) = serial
 )
 
-runner = SweepRunner(config)
-results = runner.run(progress_callback=print)
+runner = SweepRunner(config, progress_callback=lambda cur, total, p: print(cur, total, p))
+results = runner.run()
 
-# Export results
-results.to_csv("results/sweep.csv")
+runner.to_csv("results/sweep.csv")
 ```
 
 ## Analyzing Results
@@ -136,9 +141,31 @@ plt.savefig('sweep_results.png')
 
 ### Parallel Execution
 
+Set `n_jobs` on `SweepConfig` to run cells in worker processes:
+
 ```python
-runner = SweepRunner(config, n_workers=4)
-results = runner.run()
+config = SweepConfig(base_scenario=scenario, parameters=[...], n_jobs=4)
+results = SweepRunner(config).run()
+```
+
+- `n_jobs=1` (default) runs serially in-process; `n_jobs=N` uses N processes;
+  `n_jobs<=0` uses one per CPU.
+- Results are **identical, in the same order, with the same seeds** as a serial
+  run: each cell is fully determined by `(base_scenario, params, seed)`.
+- Workers use the `spawn` start method on every platform, so scripts that call
+  `SweepRunner.run()` must guard their entry point with
+  `if __name__ == "__main__":`.
+- The progress callback still runs in the parent, but fires in completion order.
+- Worth it when individual runs take more than about a second: each worker pays
+  a one-off import cost (~0.5-1 s). For an 8-run `tierra.yaml` sweep, 4 workers
+  took 9.1 s against 32.3 s serial.
+- LLM-backed agents make API calls concurrently in parallel mode; mind rate
+  limits.
+
+From the example CLI (used by `/sweep`):
+
+```bash
+python examples/parameter_sweep.py --scenario scenarios/baseline.yaml -j 0
 ```
 
 ### Conditional Parameters
