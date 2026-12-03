@@ -398,7 +398,10 @@ def generate_overlapping_coalitions(
         members: Set[str] = set()
         # Reuse some members from the previous coalition (overlap).
         if i > 0:
-            for prev_member in coalitions[i - 1]:
+            # sorted(): set iteration order depends on PYTHONHASHSEED, and the
+            # rng draws below must happen in a fixed order for a seed to
+            # reproduce the same sample across processes.
+            for prev_member in sorted(coalitions[i - 1]):
                 if rng.random() < overlap_fraction:
                     members.add(prev_member)
         # Fill the rest from the pool.
@@ -415,8 +418,8 @@ def generate_overlapping_coalitions(
     interactions: List[SoftInteraction] = []
     # Each coalition gets its own partial-clique pattern.
     for coalition in coalitions:
-        for u in coalition:
-            for v in coalition:
+        for u in sorted(coalition):
+            for v in sorted(coalition):
                 if u != v and rng.random() < coalition_density:
                     interactions.append(_ix(
                         u, v,
@@ -434,7 +437,7 @@ def generate_overlapping_coalitions(
     for coalition in coalitions:
         for _ in range(coalition_size * 5):
             interactions.append(_ix(
-                rng.choice(list(coalition)),
+                rng.choice(sorted(coalition)),
                 rng.choice(honest),
                 p=rng.uniform(0.4, 0.7),
                 accepted=rng.random() < 0.7,

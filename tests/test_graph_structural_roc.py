@@ -614,3 +614,29 @@ class TestOverlapSweep:
     def test_overlap_is_recorded_in_the_family_name(self):
         sweep = run_overlap_sweep(replicates=1, overlaps=[0.3])
         assert all(r.family == "overlap_0.30" for r in sweep[0.3].values())
+
+
+class TestHashSeedDeterminism:
+    """A seed must reproduce the same sample in any process (CLAUDE.md
+    reproducibility invariant). Set iteration order depends on
+    PYTHONHASHSEED, so generators must not let it reach the rng."""
+
+    def test_overlapping_coalitions_independent_of_hash_seed(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        code = (
+            "from experiments.graph_structural_roc import generate_overlapping_coalitions as g;"
+            "s = g(overlap_fraction=0.4, seed=3);"
+            "print(sorted(map(sorted, s.planted_groups)), sorted(s.edges))"
+        )
+        root = Path(__file__).resolve().parents[1]
+        outs = []
+        for hs in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": hs}
+            outs.append(subprocess.run(
+                [sys.executable, "-c", code], cwd=root, env=env,
+                capture_output=True, text=True, check=True).stdout)
+        assert outs[0] == outs[1]
