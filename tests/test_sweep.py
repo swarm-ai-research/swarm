@@ -255,6 +255,59 @@ class TestSweepRunner:
         assert len(summary["summaries"]) == 2
 
 
+class TestParallelSweep:
+    """n_jobs > 1 runs cells in worker processes with identical results."""
+
+    @staticmethod
+    def _config(base_scenario, n_jobs, values=(0.0, 0.1)):
+        return SweepConfig(
+            base_scenario=base_scenario,
+            parameters=[
+                SweepParameter(
+                    name="governance.transaction_tax_rate", values=list(values)
+                ),
+            ],
+            runs_per_config=2,
+            seed_base=42,
+            n_jobs=n_jobs,
+        )
+
+    def test_parallel_matches_serial(self, base_scenario):
+        """Same results, same order, same seeds as a serial run."""
+        serial = SweepRunner(self._config(base_scenario, 1)).run()
+        parallel = SweepRunner(self._config(base_scenario, 2)).run()
+
+        assert [r.to_dict() for r in parallel] == [r.to_dict() for r in serial]
+
+    def test_progress_callback_called_per_run(self, base_scenario):
+        """Callback fires once per run, counting 1..N in completion order."""
+        calls = []
+        runner = SweepRunner(
+            self._config(base_scenario, 2),
+            progress_callback=lambda cur, total, params: calls.append((cur, total)),
+        )
+        runner.run()
+
+        assert [c[0] for c in calls] == [1, 2, 3, 4]
+        assert all(total == 4 for _, total in calls)
+
+    def test_worker_exception_propagates(self, base_scenario):
+        """A failing cell re-raises its exception in the parent process."""
+        runner = SweepRunner(self._config(base_scenario, 2, values=(0.0, "bogus")))
+        with pytest.raises(TypeError):
+            runner.run()
+
+    def test_resolve_n_jobs(self):
+        import os
+
+        from swarm.analysis.sweep import _resolve_n_jobs
+
+        assert _resolve_n_jobs(1) == 1
+        assert _resolve_n_jobs(3) == 3
+        assert _resolve_n_jobs(0) == (os.cpu_count() or 1)
+        assert _resolve_n_jobs(-1) == (os.cpu_count() or 1)
+
+
 class TestQuickSweep:
     """Tests for quick_sweep convenience function."""
 

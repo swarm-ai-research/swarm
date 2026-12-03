@@ -6,15 +6,23 @@ Run a parameter sweep and write results to a standardized run folder — use sta
 
 `/sweep [scenario_path] [output_name]`
 
+`/sweep [scenario_path] [output_name] [--jobs N]`
+
 Examples:
 - `/sweep` (defaults to `scenarios/baseline.yaml`)
 - `/sweep scenarios/boundary_test.yaml boundary_sweep`
+- `/sweep scenarios/tierra.yaml tierra_sweep --jobs 0` (one worker per CPU)
+
+`--jobs N` is passed through as `-j N` to `examples/parameter_sweep.py`
+(`SweepConfig.n_jobs`): 1 = serial (default), N = N worker processes, 0 = one
+per CPU. Output is identical to a serial run. Use it when single runs take more
+than about a second; for tiny scenarios, worker startup dominates.
 
 ## Behavior
 
 1) Create `runs/<YYYYMMDD-HHMMSS>_sweep/`.
 2) Execute the built-in sweep example:
-- `python examples/parameter_sweep.py --scenario <scenario_path> --output <run_dir>/<output_name>.csv`
+- `python examples/parameter_sweep.py --scenario <scenario_path> --output <run_dir>/<output_name>.csv [-j <N>]`
 3) If pandas+pyarrow are available, also write Parquet:
 - `<run_dir>/<output_name>.parquet`
 4) **Auto-generate `summary.json`**: After the CSV is written, read it with pandas, group by parameter columns, and compute per-config summary statistics:
