@@ -430,7 +430,12 @@ def _execute_run(run_id: str) -> None:
         run.started_at = datetime.now(timezone.utc)
         store.save(run)
 
-        metrics_history = orchestrator.run()
+        with _lock:
+            cancel_evt = _run_cancel_events.get(run_id)
+        if _shutting_down.is_set() and cancel_evt is not None:
+            cancel_evt.set()
+
+        metrics_history = orchestrator.run(stop_event=cancel_evt)
 
         # Check cancellation after orchestrator completes
         if _is_cancelled(run_id):

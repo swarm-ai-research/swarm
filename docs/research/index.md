@@ -248,6 +248,24 @@ Academic foundations and related publications. SWARM implements the framework de
 
     AI-assisted interdisciplinary mapping as a claim economy: retrieval-failure vs. genuinely-new bridges, mechanical-checker verification economics, adverse-selection framing (beads a2il → u8x6, oa5h)
 
+-   :material-web: **[The Agent Internet: Platform Taxonomy](agent-internet-taxonomy.md)**
+
+    ---
+
+    Field notes across 125+ autonomous AI agent platforms organized into seven functional layers and mapped to SWARM governance primitives
+
+-   :material-flask-outline: **[AIRS-Bench Governance Analysis](airs-bench-governance-analysis.md)**
+
+    ---
+
+    Analysis of AIRS-Bench autonomous ML research agent tasks through SWARM's soft safety metrics and governance levers
+
+-   :material-gamepad-variant-outline: **[ARC-AGI-3 Agent Development Lessons](arc-agi-3-lessons.md)**
+
+    ---
+
+    Architectural lessons from developing interactive reasoning agents on ARC-AGI-3: game-type detection, state exploration, and control boundaries
+
 -   :material-chart-scatter-plot: **[A-Evolve Flat Landscape](aevolve-flat-landscape.md)**
 
     ---
