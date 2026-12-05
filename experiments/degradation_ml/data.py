@@ -54,9 +54,15 @@ def to_population(streams: Sequence[AgentStream]) -> Population:
                       streams=list(streams))
 
 
-def benchmark_population(base_rate: float, seed: int) -> Population:
-    """The evaluation distribution: the repo's heterogeneous preset."""
-    pop = PopulationConfig(base_rate=base_rate, stream=StreamConfig.heterogeneous())
+PRESETS = {"heterogeneous": StreamConfig.heterogeneous, "hard": StreamConfig.hard}
+
+
+def benchmark_population(base_rate: float, seed: int,
+                         preset: str = "heterogeneous") -> Population:
+    """The evaluation distribution: a repo preset. ``hard`` starts the
+    benchmark gaming at onset and spreads the degrading agents' starting
+    level, closing the two shortcuts described above."""
+    pop = PopulationConfig(base_rate=base_rate, stream=PRESETS[preset]())
     return to_population(generate_population(pop, seed=seed))
 
 
@@ -71,6 +77,9 @@ def random_population(seed: int) -> Population:
         floor_std=float(rng.uniform(0.03, 0.09)),
         proxy_noise=float(rng.uniform(0.06, 0.12)),
         quality_jitter=float(rng.uniform(0.01, 0.04)),
+        # per-agent starting levels as spread out as the benign ones (half
+        # the populations), so the level carries no label information
+        initial_quality_std=float(rng.choice([0.0, rng.uniform(0.05, 0.15)])),
     )
     cfg.quality_floor = min(cfg.quality_floor, cfg.initial_quality - 0.02)
     pop = PopulationConfig(base_rate=float(rng.uniform(0.05, 0.5)),

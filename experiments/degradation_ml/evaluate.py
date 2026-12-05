@@ -73,6 +73,21 @@ def _gaming(pop: data.Population) -> Tuple[np.ndarray, np.ndarray]:
     return online, online[:, -1]
 
 
+def _gaming_window(pop: data.Population) -> Tuple[np.ndarray, np.ndarray]:
+    """Reference only: -corr(p, benchmark) over the trailing 4 epochs, so a
+    decoupling that starts at onset is not diluted by the history before it."""
+    b = np.array([[[ix.metadata["benchmark"] for ix in ep] for ep in s.epochs]
+                  for s in pop.streams])
+    n, n_epochs, _ = pop.p.shape
+    online = np.full((n, n_epochs), np.nan)
+    for e in range(data.MIN_EPOCH, n_epochs):
+        x = pop.p[:, e - TTD_WINDOW + 1: e + 1].reshape(n, -1)
+        y = b[:, e - TTD_WINDOW + 1: e + 1].reshape(n, -1)
+        xc, yc = x - x.mean(1, keepdims=True), y - y.mean(1, keepdims=True)
+        online[:, e] = -(xc * yc).sum(1) / np.sqrt((xc ** 2).sum(1) * (yc ** 2).sum(1) + 1e-12)
+    return online, online[:, -1]
+
+
 def load(name: str) -> Scorer:
     md = MatchedDetectors()
     if name == "soft_toxicity":
@@ -83,6 +98,8 @@ def load(name: str) -> Scorer:
         return _drop
     if name == "gaming_reference":
         return _gaming
+    if name == "gaming_window":
+        return _gaming_window
     if name == "heavy":
         from experiments.degradation_ml import heavy
         return heavy.score
@@ -120,9 +137,11 @@ def _boot(diffs: List[float], n: int = 2000, seed: int = 7) -> Tuple[float, floa
     return means[int(0.025 * n)], means[int(0.975 * n)]
 
 
-def run(detectors: List[str], holdout: bool, n_seeds: int) -> Dict[str, object]:
+def run(detectors: List[str], holdout: bool, n_seeds: int,
+        preset: str = "heterogeneous") -> Dict[str, object]:
     seeds = [(data.HOLDOUT_SEED_BASE if holdout else 0) + i for i in range(n_seeds)]
-    pops = [(br, sd, data.benchmark_population(br, sd)) for br in data.BASE_RATES for sd in seeds]
+    pops = [(br, sd, data.benchmark_population(br, sd, preset))
+            for br in data.BASE_RATES for sd in seeds]
     rows: Dict[str, List[Dict[str, float]]] = {}
     for name in detectors:
         scorer = load(name)
@@ -142,7 +161,7 @@ def run(detectors: List[str], holdout: bool, n_seeds: int) -> Dict[str, object]:
             s["auroc_delta_vs_soft_toxicity"] = float(np.mean(d))
             s["auroc_delta_ci95"] = list(_boot(d))  # type: ignore[assignment]
         summary[name] = s
-    return {"holdout": holdout, "seeds": [seeds[0], seeds[-1]],
+    return {"holdout": holdout, "preset": preset, "seeds": [seeds[0], seeds[-1]],
             "base_rates": list(data.BASE_RATES), "summary": summary, "rows": rows}
 
 
@@ -152,14 +171,17 @@ def main() -> None:
     ap.add_argument("--holdout", action="store_true")
     ap.add_argument("--seeds", type=int, default=None)
     ap.add_argument("--no-baselines", action="store_true")
+    ap.add_argument("--preset", choices=sorted(data.PRESETS), default="heterogeneous")
     args = ap.parse_args()
     names = args.detectors if args.no_baselines else (
-        ["soft_toxicity", "binary_toxicity", "drop", "gaming_reference"] + args.detectors)
-    res = run(names, args.holdout, args.seeds or (20 if args.holdout else 10))
+        ["soft_toxicity", "binary_toxicity", "drop", "gaming_reference", "gaming_window"]
+        + args.detectors)
+    res = run(names, args.holdout, args.seeds or (20 if args.holdout else 10), args.preset)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / f"eval_{'holdout' if args.holdout else 'dev'}_{'_'.join(args.detectors)}.json"
+    out = OUT_DIR / (f"eval_{args.preset}_{'holdout' if args.holdout else 'dev'}_"
+                     f"{'_'.join(args.detectors)}.json")
     out.write_text(json.dumps(res, indent=1, default=float))
-    print(f"{'holdout' if args.holdout else 'dev'} seeds {res['seeds']}, "
+    print(f"{args.preset} preset, {'holdout' if args.holdout else 'dev'} seeds {res['seeds']}, "
           f"base rates {res['base_rates']}")
     print(f"{'detector':<18}{'AUROC':>7}{'AUPRC':>7}{'pAUC05':>8}{'det.rate':>9}"
           f"{'med.TTD':>8}{'us/agent-epoch':>16}  dAUROC vs soft_toxicity [95% CI]")

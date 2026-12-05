@@ -190,3 +190,13 @@ def test_file_loader_supports_dataclasses(tmp_path):
     f.write_text("from __future__ import annotations\nfrom dataclasses import dataclass\n"
                  "@dataclass\nclass C:\n    x: int = 1\n\ndef detect(s):\n    return C()\n")
     assert callable(h.load_detector(f"{f}:detect"))
+
+
+def test_hard_panel_is_selectable_and_recorded():
+    cfg = h.HarnessConfig(dev_seeds=1, n_boot=50)
+    r = h.run("graph_structural", "graph_structural", cfg, panel="hard")
+    assert r["panel"] == "hard"
+    cells = [c for c in r["candidate"]["per_cell"] if c.startswith(("hard_", "inbound_", "cross_"))]
+    assert len(cells) == len(h.HARD_RECOVERY_CELLS)
+    assert "hard dev panel" in h.format_report(r, 0)
+    assert h.run("graph_structural", "graph_structural", cfg)["panel"] == "default"

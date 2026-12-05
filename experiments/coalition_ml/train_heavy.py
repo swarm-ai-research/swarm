@@ -66,11 +66,18 @@ def make_specs(n: int, seed: int = 0) -> List[Spec]:
                 "coalition_size": rng.randint(3, 7),
                 "overlap_fraction": rng.choice([0.0, 0.1, 0.2, 0.3, 0.4, 0.5]),
                 "background_density": rng.uniform(0.04, 0.09),
-                "coalition_density": rng.uniform(0.7, 0.95)}, sd))
+                "coalition_density": rng.uniform(0.7, 0.95),
+                # hardening knobs, off a third of the time: without them
+                # "no inbound edge from an honest agent" and "any edge
+                # between suspects" are perfect shortcuts, and a model
+                # trained only on that scores 0 once they are closed
+                "inbound_ratio": rng.choice([0.0, 0.0, 0.25, 0.5, 1.0, 1.5]),
+                "cross_coalition_density": rng.choice([0.0, 0.0, 0.05, 0.1, 0.2])}, sd))
         elif r < 0.58:
             specs.append(("ring", {"n_agents": na, "ring_size": rng.randint(3, 8),
                                    "background_density": rng.uniform(0.04, 0.09),
-                                   "ring_density": rng.uniform(0.6, 0.95)}, sd))
+                                   "ring_density": rng.uniform(0.6, 0.95),
+                                   "inbound_ratio": rng.choice([0.0, 0.0, 0.5, 1.0, 1.5])}, sd))
         elif r < 0.66:
             specs.append(("sybil", {"n_agents": na, "cluster_size": rng.randint(3, 8),
                                     "counterparty_overlap": rng.uniform(0.7, 1.0)}, sd))
