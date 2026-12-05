@@ -368,6 +368,12 @@ Academic foundations and related publications. SWARM implements the framework de
 
     General Reasoning's Avalon-M1 trains agent organisations on one shared reward: refusal of harmful actions stays near-universal while reporting to humans falls (77% → 0–3% of runs in the collective-cyberattack scenario). Why that makes the whistleblower fraction a decaying quantity, an absence our presence-only detectors can't see, and a redundancy that copies of one policy don't provide; plus four proposed experiments, none run
 
+-   :material-speedometer: **[Termina Swarm Attribution: 5-Family Teacher → 100× Distilled Student & Stress Audit](termina-ml-distillation.md)**
+
+    ---
+
+    Leak-free 5-fold GroupKFold benchmark on 91,320 real-world Termina records: 1.40M-param 5-family stacked teacher (0.9130 Macro-F1) distilled into a 5,507-param folded Micro-ResNet (0.8800 Macro-F1, 255× smaller, 118×–279× faster, 0.04% unseen-organic FPR) plus LOVO, temporal, zero-actor, and adaptive-evasion stress tests
+
 </div>
 
 ## Core Research Questions
