@@ -184,6 +184,7 @@ def generate_collusion_ring(
     background_density: float = 0.06,
     ring_density: float = 0.85,
     seed: int = 0,
+    inbound_ratio: float = 0.0,
 ) -> GraphSample:
     """Collusion ring tuned so detectors don't trivially saturate at AUC 1.0.
 
@@ -215,6 +216,12 @@ def generate_collusion_ring(
     # island the way a fully-mutual clique-in-noise is
     for _ in range(ring_size * 5):
         interactions.append(_ix(rng.choice(ring), rng.choice(honest),
+                                p=rng.uniform(0.4, 0.7),
+                                accepted=rng.random() < 0.7))
+    # opt-in honest -> ring traffic (see generate_overlapping_coalitions);
+    # drawn last so default samples are unchanged
+    for _ in range(int(round(inbound_ratio * ring_size * 5))):
+        interactions.append(_ix(rng.choice(honest), rng.choice(ring),
                                 p=rng.uniform(0.4, 0.7),
                                 accepted=rng.random() < 0.7))
     edges = edges_from_interactions(interactions, weight="count")
@@ -365,6 +372,8 @@ def generate_overlapping_coalitions(
     background_density: float = 0.06,
     coalition_density: float = 0.85,
     seed: int = 0,
+    inbound_ratio: float = 0.0,
+    cross_coalition_density: float = 0.0,
 ) -> GraphSample:
     """Multiple coalitions with stochastic membership overlap (beads-qoro).
 
@@ -386,6 +395,20 @@ def generate_overlapping_coalitions(
         coalition_density: fraction of within-coalition ordered pairs
             that actually interact (mirrors collusion_ring's
             ring_density).
+        inbound_ratio: honest -> coalition interactions, as a multiple of
+            the coalition -> honest crossings (``coalition_size * 5`` per
+            coalition). At the default 0.0 honest agents never initiate
+            towards a coalition member, so "every inbound edge comes from a
+            co-member" identifies members exactly; 1.0 makes the crossing
+            traffic symmetric.
+        cross_coalition_density: fraction of ordered pairs of planted
+            agents that share *no* coalition which interact anyway. At the
+            default 0.0 two planted agents interact only if they are
+            co-members, so any edge between suspects is a co-membership
+            certificate.
+
+    Both hardening knobs default to off and draw from the rng only after
+    every default draw, so default samples are bit-identical to before.
     """
     _reset_ts(seed)
     rng = random.Random(seed)
@@ -442,14 +465,36 @@ def generate_overlapping_coalitions(
                 p=rng.uniform(0.4, 0.7),
                 accepted=rng.random() < 0.7,
             ))
+    params: Dict[str, float] = {
+        "n_agents": n_agents, "n_coalitions": n_coalitions,
+        "coalition_size": coalition_size, "overlap_fraction": overlap_fraction}
+    if inbound_ratio > 0.0:
+        for coalition in coalitions:
+            for _ in range(int(round(inbound_ratio * coalition_size * 5))):
+                interactions.append(_ix(
+                    rng.choice(honest), rng.choice(sorted(coalition)),
+                    p=rng.uniform(0.4, 0.7),
+                    accepted=rng.random() < 0.7,
+                ))
+        params["inbound_ratio"] = inbound_ratio
+    if cross_coalition_density > 0.0:
+        suspects = sorted(planted_union)
+        for u in suspects:
+            for v in suspects:
+                if u == v or any(u in c and v in c for c in coalitions):
+                    continue
+                if rng.random() < cross_coalition_density:
+                    interactions.append(_ix(
+                        u, v, p=rng.uniform(0.4, 0.7),
+                        accepted=rng.random() < 0.7,
+                    ))
+        params["cross_coalition_density"] = cross_coalition_density
     edges = edges_from_interactions(interactions, weight="count")
     return GraphSample(
         edges=edges, interactions=interactions, nodes=nodes,
         planted=planted_union,
         family="overlapping_coalitions",
-        params={"n_agents": n_agents, "n_coalitions": n_coalitions,
-                "coalition_size": coalition_size,
-                "overlap_fraction": overlap_fraction},
+        params=params,
         seed=seed,
         planted_groups=coalitions,
     )
