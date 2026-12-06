@@ -69,11 +69,13 @@ MIN_SIZE = 3
 
 
 def _sig(z: np.ndarray) -> np.ndarray:
-    return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
+    out: np.ndarray = 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
+    return out
 
 
 def _div(x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    return np.divide(x, y, out=np.zeros_like(x, dtype=float), where=y > 0)
+    out: np.ndarray = np.divide(x, y, out=np.zeros_like(x, dtype=float), where=y > 0)
+    return out
 
 
 class View:
@@ -238,7 +240,7 @@ def x_set(v: "View", cands: Dict[frozenset, bool], q: np.ndarray,
         ext[idx] = 0
         off = pmat[sub][np.triu_indices(k, 1)]
         miss = 1 - conn / npair
-        mult = cnt / max(ndir, 1)
+        mult = float(cnt) / max(float(ndir), 1.0)
         rows.append([k, miss, v.m[sub].sum() / 2 / max(conn, 1), mult, ext.max(),
                      (ext >= 0.5).sum(), q[idx].mean(), q[idx].min(), off.mean(),
                      off.min(), float(is_merge), miss * k, recip0, mult * is_merge])
@@ -374,9 +376,11 @@ def fit(n_graphs: int = 2400) -> None:
                         # symmetric: recovery alone is blind to surplus sets
                         # made of true members, so also score returned->truth
                         ret, tr = [set(c) for c in sets], [set(g) for g in truth]
-                        r = hungarian_recovery(ret, tr)
+                        # annotated for node names; works on any hashable members
+                        r = hungarian_recovery(ret, tr)  # type: ignore[arg-type]
                         rec.append(r)
-                        sym.append(0.5 * r + 0.5 * (hungarian_recovery(tr, ret) if ret else 0.0))
+                        sym.append(0.5 * r + 0.5 * (hungarian_recovery(tr, ret)  # type: ignore[arg-type]
+                                                     if ret else 0.0))
                 if np.mean(fps) <= 0.02 and np.mean(sym) > best[0]:
                     best = (float(np.mean(sym)), pt, st, nu, float(np.mean(rec)),
                             float(np.mean(fps)), st_w)

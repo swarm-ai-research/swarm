@@ -23,7 +23,7 @@ import random
 import time
 from multiprocessing import Pool
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import numpy as np
 from lightgbm import LGBMClassifier, LGBMRegressor
@@ -42,7 +42,7 @@ TRAIN_SEED_BASE = 5_000_000
 MODEL_PATH = Path(__file__).resolve().parents[2] / "runs" / "coalition_ml" / "heavy_model.pkl"
 Spec = Tuple[str, Dict[str, Any], int]
 
-GENS = {
+GENS: Dict[str, Callable[..., gsr.GraphSample]] = {
     "overlap": gsr.generate_overlapping_coalitions,
     "ring": gsr.generate_collusion_ring,
     "sybil": gsr.generate_sybil_cluster,
@@ -188,7 +188,7 @@ def fit_stack(x: np.ndarray, y: np.ndarray, groups: np.ndarray, task: str,
 
 
 def tune_select(per_graph, fp_cap: float = 0.02) -> Tuple[float, float, Dict[str, float]]:
-    best = (-1.0, 0.5, 0.5, {})
+    best: Tuple[float, float, float, Dict[str, float]] = (-1.0, 0.5, 0.5, {})
     for tau in (0.3, 0.4, 0.5, 0.6, 0.7):
         for nu in (0.35, 0.5, 0.65, 0.8, 1.01):
             rec, fps = [], []
@@ -196,7 +196,9 @@ def tune_select(per_graph, fp_cap: float = 0.02) -> Tuple[float, float, Dict[str
                 chosen = select(keys, score, tau, nu)
                 flagged = set().union(*chosen) if chosen else set()
                 if truth:
-                    rec.append(hungarian_recovery([set(c) for c in chosen], truth))
+                    # annotated for node names; works on any hashable members
+                    rec.append(hungarian_recovery(
+                        [set(c) for c in chosen], truth))  # type: ignore[arg-type]
                     neg = n - len(planted)
                     fps.append(len(flagged - planted) / max(neg, 1))
                 else:

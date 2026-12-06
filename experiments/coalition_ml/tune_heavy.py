@@ -52,9 +52,11 @@ def main() -> None:
                 flagged = set().union(*chosen) if chosen else set()
                 fps.append(len(flagged - planted) / max(n - len(planted), 1))
                 if truth:
-                    r = hungarian_recovery(chosen, truth)
+                    # annotated for node names; works on any hashable members
+                    r = hungarian_recovery(chosen, truth)  # type: ignore[arg-type]
                     rec.append(r)
-                    sym.append(0.5 * r + 0.5 * (hungarian_recovery(truth, chosen) if chosen else 0.0))
+                    sym.append(0.5 * r + 0.5 * (hungarian_recovery(truth, chosen)  # type: ignore[arg-type]
+                                                     if chosen else 0.0))
             if np.mean(fps) <= 0.02 and np.mean(sym) > best[0]:
                 best = (float(np.mean(sym)), tau, nu, float(np.mean(rec)), float(np.mean(fps)))
     print(f"symmetric {best[0]:.4f} recovery {best[3]:.4f} fp {best[4]:.4f} "

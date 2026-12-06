@@ -78,7 +78,8 @@ def featurize(p: np.ndarray, t: int) -> np.ndarray:
 
 def _apply(w: Dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
     h = np.maximum(((x - w["mu"]) / w["sd"]) @ w["w1"] + w["b1"], 0.0)
-    return 1.0 / (1.0 + np.exp(-np.clip(h @ w["w2"] + w["b2"], -30, 30)))
+    out: np.ndarray = 1.0 / (1.0 + np.exp(-np.clip(h @ w["w2"] + w["b2"], -30, 30)))
+    return out
 
 
 def score(pop: data.Population) -> Tuple[np.ndarray, np.ndarray]:

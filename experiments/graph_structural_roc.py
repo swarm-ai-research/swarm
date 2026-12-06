@@ -478,9 +478,9 @@ def generate_overlapping_coalitions(
                 ))
         params["inbound_ratio"] = inbound_ratio
     if cross_coalition_density > 0.0:
-        members = sorted(planted_union)
-        for u in members:
-            for v in members:
+        suspects = sorted(planted_union)
+        for u in suspects:
+            for v in suspects:
                 if u == v or any(u in c and v in c for c in coalitions):
                     continue
                 if rng.random() < cross_coalition_density:

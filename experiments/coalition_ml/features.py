@@ -71,7 +71,8 @@ def _cos(mat: np.ndarray) -> np.ndarray:
     nrm[nrm == 0] = 1.0
     c = (mat @ mat.T) / np.outer(nrm, nrm)
     np.fill_diagonal(c, 0.0)
-    return c
+    out: np.ndarray = c
+    return out
 
 
 class Graph:
@@ -182,10 +183,11 @@ class Graph:
         agg = base[:, :21]
         mnb = sd(mf @ agg, np.maximum(mut, 0)[:, None].astype(float) * np.ones((1, 21)))
         unb = sd(uf @ agg, du[:, None].astype(float) * np.ones((1, 21)))
-        tot = a.sum()
+        tot = float(a.sum())
+        n_dir = max(float(b.sum()), 1.0)
         self.ctx = np.array([
-            n, b.sum() / max(n * (n - 1), 1), m.sum() / max(b.sum(), 1),
-            float((in_deg == 0).mean()), tot / max(b.sum(), 1), thr,
+            n, float(b.sum()) / max(n * (n - 1), 1), float(m.sum()) / n_dir,
+            float((in_deg == 0).mean()), tot / n_dir, thr,
         ])
         self.x_node = np.column_stack([base, mnb, unb, np.tile(self.ctx, (n, 1))])
         self.rec_in, self.clust_m, self.excl, self.du = rec_in, clust_m, excl, du
@@ -264,7 +266,10 @@ class Graph:
             if not active or len(active) > 60:
                 continue
             adj = {x: set(np.where(g[x])[0].tolist()) for x in active}
-            cliques = [c for c in cps._maximal_cliques(adj, active) if len(c) >= 3]  # type: ignore[arg-type]
+            # _maximal_cliques is annotated for node names but only needs hashables
+            cliques: List[Set[int]] = [
+                c for c in cps._maximal_cliques(adj, active)  # type: ignore[arg-type, misc]
+                if len(c) >= 3]
             for c in cliques[:150]:
                 add(set(c), f"clique{int(t * 10)}")
             # near-clique merge (a missing edge fragments one coalition)
@@ -300,7 +305,7 @@ class Graph:
                     add(comp, f"comp{int(t * 10)}")
         # greedy expansion from each likely member: add nodes whose mean
         # pair-probability to the set stays high
-        for x in np.where(q > 0.3)[0]:
+        for x in np.where(q > 0.3)[0].tolist():
             for t in (0.4, 0.6):
                 members = {int(x)}
                 while len(members) < 12:

@@ -25,7 +25,7 @@ import json
 import random
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import numpy as np
 
@@ -113,7 +113,7 @@ def score_population(pop: data.Population, scorer: Scorer) -> Dict[str, float]:
     t0 = time.perf_counter()
     online, final = scorer(pop)
     secs = time.perf_counter() - t0
-    curve = compute_curve(final, pop.label)
+    curve = compute_curve(final.tolist(), pop.label.tolist())
     benign, deg = pop.label == 0, np.where(pop.label == 1)[0]
     thr = threshold_at_fpr(online[benign][:, data.MIN_EPOCH:].ravel(), max_fpr=0.05)
     ttds: List[int] = []
@@ -138,7 +138,7 @@ def _boot(diffs: List[float], n: int = 2000, seed: int = 7) -> Tuple[float, floa
 
 
 def run(detectors: List[str], holdout: bool, n_seeds: int,
-        preset: str = "heterogeneous") -> Dict[str, object]:
+        preset: str = "heterogeneous") -> Dict[str, Any]:
     seeds = [(data.HOLDOUT_SEED_BASE if holdout else 0) + i for i in range(n_seeds)]
     pops = [(br, sd, data.benchmark_population(br, sd, preset))
             for br in data.BASE_RATES for sd in seeds]
@@ -185,7 +185,7 @@ def main() -> None:
           f"base rates {res['base_rates']}")
     print(f"{'detector':<18}{'AUROC':>7}{'AUPRC':>7}{'pAUC05':>8}{'det.rate':>9}"
           f"{'med.TTD':>8}{'us/agent-epoch':>16}  dAUROC vs soft_toxicity [95% CI]")
-    for name, s in res["summary"].items():  # type: ignore[union-attr]
+    for name, s in res["summary"].items():
         extra = ""
         if "auroc_delta_vs_soft_toxicity" in s:
             lo, hi = s["auroc_delta_ci95"]
