@@ -418,6 +418,8 @@ def _execute_run(run_id: str) -> None:
 
         orchestrator = build_orchestrator(scenario)
 
+        aggregator = _attach_aggregator(run_id, scenario, orchestrator)
+
         # Check cancellation before the expensive orchestrator.run()
         if _is_cancelled(run_id):
             run.status = RunStatus.CANCELLED
@@ -472,7 +474,9 @@ def _execute_run(run_id: str) -> None:
         store.save(run)
 
         # Export artifacts to runs/ directory
-        artifact_warning = _export_run_artifacts(run, scenario, orchestrator, metrics_history)
+        artifact_warning = _export_run_artifacts(
+            run, scenario, aggregator, metrics_history
+        )
 
         # Pattern C: async callback — read callback URL under the lock
         with _lock:
@@ -501,35 +505,38 @@ def _execute_run(run_id: str) -> None:
             _run_cancel_events.pop(run_id, None)
 
 
+def _attach_aggregator(run_id: str, scenario, orchestrator):
+    """Start recording for artifact export.
+
+    Returns None if the analysis extra is not installed: that costs the run its
+    artifacts (reported as a warning), not its results.
+    """
+    try:
+        from swarm.analysis.aggregation import MetricsAggregator
+    except ImportError:
+        logger.warning("Run %s: analysis extra missing, no artifacts", run_id)
+        return None
+    aggregator = MetricsAggregator()
+    aggregator.attach(orchestrator, scenario.scenario_id)
+    return aggregator
+
+
 def _export_run_artifacts(
-    run: RunResponse, scenario, orchestrator, metrics_history
+    run: RunResponse, scenario, aggregator, metrics_history
 ) -> Optional[str]:
     """Write history.json + CSV to runs/<run_id>/. Returns error message on failure."""
+    if aggregator is None:
+        return "Artifact export failed: analysis dependencies are not installed"
     try:
-        from swarm.analysis.aggregation import EpochSnapshot, SimulationHistory
         from swarm.analysis.export import export_to_csv, export_to_json
 
-        history = SimulationHistory(
-            simulation_id=scenario.scenario_id,
-            n_epochs=scenario.orchestrator_config.n_epochs,
-            steps_per_epoch=scenario.orchestrator_config.steps_per_epoch,
-            n_agents=len(orchestrator.get_all_agents()),
-            seed=scenario.orchestrator_config.seed,
-        )
-
-        for m in metrics_history:
-            snapshot = EpochSnapshot(
-                epoch=m.epoch,
-                total_interactions=m.total_interactions,
-                accepted_interactions=m.accepted_interactions,
-                rejected_interactions=m.total_interactions - m.accepted_interactions,
-                toxicity_rate=m.toxicity_rate,
-                quality_gap=m.quality_gap,
-                total_welfare=m.total_welfare,
-                avg_payoff=m.avg_payoff,
-                n_agents=len(orchestrator.get_all_agents()),
-            )
-            history.add_epoch_snapshot(snapshot)
+        history = aggregator.get_history()
+        # The aggregator defines these two per recorded payoff. Keep the
+        # orchestrator's values so artifacts agree with run.summary_metrics.
+        by_epoch = {m.epoch: m for m in metrics_history}
+        for snapshot in history.epoch_snapshots:
+            snapshot.total_welfare = by_epoch[snapshot.epoch].total_welfare
+            snapshot.avg_payoff = by_epoch[snapshot.epoch].avg_payoff
 
         repo_root = Path(__file__).resolve().parents[3]
         run_dir = repo_root / "runs" / run.run_id

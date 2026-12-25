@@ -215,6 +215,66 @@ class MetricsAggregator:
         self._current_epoch_interactions.clear()
         self._agent_epoch_data.clear()
 
+    def attach(
+        self,
+        orchestrator: Any,
+        simulation_id: str,
+        keep_interactions: bool = False,
+    ) -> None:
+        """Record everything *orchestrator* does. Call before its ``run()``.
+
+        Args:
+            orchestrator: Orchestrator to observe through its callbacks
+            simulation_id: Identifier stored in the history
+            keep_interactions: Also store every interaction in the history,
+                for event export; memory grows with run length
+        """
+        config = orchestrator.config
+        self.start_simulation(
+            simulation_id=simulation_id,
+            n_epochs=config.n_epochs,
+            steps_per_epoch=config.steps_per_epoch,
+            n_agents=len(orchestrator.get_all_agents()),
+            seed=config.seed,
+        )
+
+        def on_interaction(
+            interaction: SoftInteraction,
+            initiator_payoff: float,
+            counterparty_payoff: float,
+        ) -> None:
+            # Tag with epoch/step for viz event export
+            interaction.metadata["epoch"] = orchestrator.state.current_epoch
+            interaction.metadata["step"] = orchestrator.state.current_step
+            self.record_interaction(interaction)
+            self.record_payoff(interaction.initiator, initiator_payoff)
+            self.record_payoff(interaction.counterparty, counterparty_payoff)
+            if keep_interactions:
+                self._history.interactions.append(interaction)
+
+        def on_epoch_end(epoch_metrics: Any) -> None:
+            memory_snapshot = None
+            memory_handler = getattr(orchestrator, "_memory_handler", None)
+            memory_epochs = getattr(memory_handler, "epoch_snapshots", None) or []
+            if epoch_metrics.epoch < len(memory_epochs):
+                memory_snapshot = {
+                    "followup_side_write_fraction": memory_epochs[
+                        epoch_metrics.epoch
+                    ].get("followup_side_write_fraction", 0.0)
+                }
+            self.finalize_epoch(
+                epoch=epoch_metrics.epoch,
+                agent_states=orchestrator.state.agents,
+                frozen_agents=orchestrator.state.frozen_agents,
+                quarantined_agents=getattr(
+                    orchestrator.state, "quarantined_agents", set()
+                ),
+                memory_snapshot=memory_snapshot,
+            )
+
+        orchestrator.on_interaction_complete(on_interaction)
+        orchestrator.on_epoch_end(on_epoch_end)
+
     def record_interaction(self, interaction: SoftInteraction) -> None:
         """Record an interaction for the current epoch."""
         self._current_epoch_interactions.append(interaction)

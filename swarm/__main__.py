@@ -155,51 +155,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         from swarm.analysis.aggregation import MetricsAggregator
 
         aggregator = MetricsAggregator()
-        aggregator.start_simulation(
-            simulation_id=scenario.scenario_id,
-            n_epochs=scenario.orchestrator_config.n_epochs,
-            steps_per_epoch=scenario.orchestrator_config.steps_per_epoch,
-            n_agents=len(orchestrator.get_all_agents()),
-            seed=scenario.orchestrator_config.seed,
+        aggregator.attach(
+            orchestrator, scenario.scenario_id, keep_interactions=True
         )
-
-        # Record each interaction + payoffs
-        def _on_interaction(interaction, initiator_payoff, counterparty_payoff):
-            # Tag with epoch/step for viz event export
-            interaction.metadata["epoch"] = orchestrator.state.current_epoch
-            interaction.metadata["step"] = orchestrator.state.current_step
-            aggregator.record_interaction(interaction)
-            aggregator.record_payoff(interaction.initiator, initiator_payoff)
-            aggregator.record_payoff(interaction.counterparty, counterparty_payoff)
-            # Store interactions for event export
-            aggregator.get_history().interactions.append(interaction)
-
-        orchestrator.on_interaction_complete(_on_interaction)
-
-        # Finalize each epoch with full agent states
-        def _on_epoch_end(epoch_metrics):
-            agent_states = orchestrator.state.agents
-            frozen = orchestrator.state.frozen_agents
-            quarantined = getattr(orchestrator.state, 'quarantined_agents', set())
-            # Get memory handler snapshot if available
-            memory_snapshot = None
-            memory_handler = getattr(orchestrator, '_memory_handler', None)
-            if memory_handler and hasattr(memory_handler, 'epoch_snapshots'):
-                epoch_idx = epoch_metrics.epoch
-                if epoch_idx < len(memory_handler.epoch_snapshots):
-                    mem_snap = memory_handler.epoch_snapshots[epoch_idx]
-                    memory_snapshot = {
-                        "followup_side_write_fraction": mem_snap.get("followup_side_write_fraction", 0.0)
-                    }
-            aggregator.finalize_epoch(
-                epoch=epoch_metrics.epoch,
-                agent_states=agent_states,
-                frozen_agents=frozen,
-                quarantined_agents=quarantined,
-                memory_snapshot=memory_snapshot,
-            )
-
-        orchestrator.on_epoch_end(_on_epoch_end)
 
     if not args.quiet:
         print(f"Agents: {len(orchestrator.get_all_agents())}")

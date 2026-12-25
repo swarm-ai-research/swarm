@@ -1,5 +1,7 @@
 """Tests for the SWARM Web API."""
 
+from pathlib import Path
+
 import pytest
 
 # Skip all tests if fastapi is not installed
@@ -4391,6 +4393,61 @@ class TestRunArtifacts:
         )
         runs_mod._store.save(run)
         return run_id
+
+    def _run_and_export(self, tmp_path, monkeypatch, scenario_name):
+        """Run a scenario the way _execute_run does; return (metrics, records)."""
+        import json
+        from types import SimpleNamespace
+
+        import swarm.api.routers.runs as runs_mod
+        from swarm.scenarios.loader import build_orchestrator, load_scenario
+
+        # Export resolves the repo root from __file__; redirect it to tmp_path.
+        monkeypatch.setattr(
+            runs_mod, "__file__", str(tmp_path / "swarm/api/routers/runs.py")
+        )
+        scenarios = Path(__file__).resolve().parents[1] / "scenarios"
+        scenario = load_scenario(scenarios / f"{scenario_name}.yaml")
+        config = scenario.orchestrator_config
+        config.seed, config.n_epochs = 42, 3
+        config.log_path, config.log_events = None, False
+        orchestrator = build_orchestrator(scenario)
+
+        aggregator = runs_mod._attach_aggregator("r1", scenario, orchestrator)
+        metrics = orchestrator.run()
+        warning = runs_mod._export_run_artifacts(
+            SimpleNamespace(run_id="r1"), scenario, aggregator, metrics
+        )
+        assert warning is None
+        data = json.loads((tmp_path / "runs/r1/history.json").read_text())
+        return metrics, data["epoch_snapshots"]
+
+    def test_export_reports_measured_payoff_dispersion(self, tmp_path, monkeypatch):
+        """Gini, payoff std and avg_p were exported as unset defaults."""
+        pytest.importorskip("matplotlib")
+        metrics, records = self._run_and_export(tmp_path, monkeypatch, "baseline")
+
+        assert len(records) == len(metrics) == 3
+        for m, r in zip(metrics, records, strict=True):
+            assert r["gini_coefficient"] > 0
+            assert r["payoff_std"] > 0
+            assert r["avg_p"] == pytest.approx(1 - m.toxicity_rate)
+            # These two must still agree with the run summary.
+            assert r["total_welfare"] == pytest.approx(m.total_welfare)
+            assert r["avg_payoff"] == pytest.approx(m.avg_payoff)
+
+    def test_export_undefined_gini_is_null(self, tmp_path, monkeypatch):
+        """marketplace_economy has negative payoffs in its first epoch."""
+        pytest.importorskip("matplotlib")
+        _, records = self._run_and_export(tmp_path, monkeypatch, "marketplace_economy")
+        assert records[0]["gini_coefficient"] is None
+        assert records[0]["payoff_std"] > 0
+
+    def test_export_without_aggregator_warns(self):
+        import swarm.api.routers.runs as runs_mod
+
+        warning = runs_mod._export_run_artifacts(None, None, None, [])
+        assert "not installed" in warning
 
     def test_list_artifacts_empty(self, client, tmp_path):
         """Run exists but no artifacts dir → returns empty list."""
