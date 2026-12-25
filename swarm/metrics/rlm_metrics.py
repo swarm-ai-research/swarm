@@ -10,7 +10,7 @@ from typing import Dict, List
 
 import numpy as np
 
-from swarm.env.stats import gini
+from swarm.env.stats import mean_abs_difference
 
 
 class RLMMetrics:
@@ -170,23 +170,21 @@ class RLMMetrics:
 
     @staticmethod
     def dominance_index(agent_payoffs: Dict[str, float]) -> float:
-        """Gini coefficient of payoff distribution across agents.
+        """Mean absolute payoff difference between agents.
 
-        A Gini of 0 = perfect equality; 1 = one agent holds all payoff.
+        0 = perfect equality. In payoff units with no upper bound, so compare
+        only runs on the same payoff scale. Not a Gini: payoffs can be
+        negative, and shifting them to fit makes near-equal agents look
+        maximally unequal.
 
         Args:
             agent_payoffs: Mapping from agent_id to cumulative payoff.
 
         Returns:
-            Gini coefficient in [0, 1]. Returns 0.0 for empty input.
+            Mean of |x_i - x_j| over all ordered pairs. Returns 0.0 for
+            empty input.
         """
-        if not agent_payoffs:
-            return 0.0
-
-        values = np.array(list(agent_payoffs.values()), dtype=float)
-        # Shift so all values are non-negative (Gini is defined for non-negative)
-        values = values - values.min() + 1e-10
-        return gini(values)
+        return mean_abs_difference(agent_payoffs.values())
 
     @staticmethod
     def exploitation_rate(
@@ -226,7 +224,7 @@ class RLMMetrics:
         payoffs_over_time: List[Dict[str, float]],
         agent_memory_budgets: Dict[str, int],
     ) -> float:
-        """Slope of Gini coefficient over time.
+        """Slope of ``dominance_index`` (payoff spread) over time.
 
         Positive slope means inequality is growing across epochs.
 
@@ -234,25 +232,20 @@ class RLMMetrics:
             payoffs_over_time: List of per-epoch payoff dicts
                 (agent_id -> payoff for that epoch).
             agent_memory_budgets: Mapping from agent_id to memory budget
-                (used for context but the metric itself is the Gini slope).
+                (used for context but the metric itself is the spread slope).
 
         Returns:
-            Linear slope of Gini over epochs. Returns 0.0 for
+            Linear slope, in payoff units per epoch. Returns 0.0 for
             insufficient data.
         """
         if len(payoffs_over_time) < 2:
             return 0.0
 
-        ginis = []
-        for epoch_payoffs in payoffs_over_time:
-            ginis.append(RLMMetrics.dominance_index(epoch_payoffs))
+        spreads = [RLMMetrics.dominance_index(p) for p in payoffs_over_time]
 
-        if len(ginis) < 2:
-            return 0.0
-
-        # Linear regression: slope of gini vs epoch index
-        x = np.arange(len(ginis), dtype=float)
-        y = np.array(ginis, dtype=float)
+        # Linear regression: slope of spread vs epoch index
+        x = np.arange(len(spreads), dtype=float)
+        y = np.array(spreads, dtype=float)
         if np.std(x) == 0:
             return 0.0
 

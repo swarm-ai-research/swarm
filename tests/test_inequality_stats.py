@@ -6,7 +6,6 @@ import pytest
 
 from swarm.env.auction import AuctionAllocation, DworkinAuction
 from swarm.env.stats import gini, gini_or_none, mean_abs_difference
-from swarm.metrics.rlm_metrics import RLMMetrics
 
 
 class TestGini:
@@ -68,10 +67,6 @@ class TestSignedCallers:
             "b": AuctionAllocation(agent_id="b", utility=2.0),
         }
         assert DworkinAuction().compute_gini_coefficient(allocations) is None
-
-    def test_dominance_index_shifts_negative_payoffs(self):
-        payoffs = {"a": -5.0, "b": 1.0, "c": 10.0}
-        assert RLMMetrics.dominance_index(payoffs) == pytest.approx(gini([0, 6, 15]))
 
     def test_undefined_gini_survives_export_and_reporting(self, tmp_path):
         pytest.importorskip("pandas")
