@@ -249,7 +249,7 @@ export function checkWinCondition(
     case "gini_below": {
       if (snapshots.length < condition.forEpochs) return false;
       const recent = snapshots.slice(-condition.forEpochs);
-      return recent.every((s) => s.gini_coefficient < condition.threshold);
+      return recent.every((s) => s.gini_coefficient !== null && s.gini_coefficient < condition.threshold);
     }
   }
 }
@@ -274,7 +274,7 @@ export function checkLoseCondition(
       return activeAgentCount === 0;
 
     case "gini_above":
-      return last.gini_coefficient > condition.threshold;
+      return last.gini_coefficient !== null && last.gini_coefficient > condition.threshold;
 
     case "agents_below":
       return activeAgentCount < condition.count;

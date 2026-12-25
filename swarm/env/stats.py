@@ -61,5 +61,7 @@ def mean_abs_difference(values: Iterable[float]) -> float:
     n = len(vals)
     if n == 0:
         return 0.0
-    weighted = sum((2 * (i + 1) - n - 1) * v for i, v in enumerate(vals))
-    return max(0.0, 2.0 * weighted / (n * n))
+    # Each gap between sorted neighbours is crossed by i * (n - i) pairs. Summing
+    # gaps, not signed values, avoids cancellation when values are large.
+    gaps = sum(i * (n - i) * (vals[i] - vals[i - 1]) for i in range(1, n))
+    return 2.0 * gaps / (n * n)

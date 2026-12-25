@@ -56,7 +56,7 @@ export function render(ctx: CanvasRenderingContext2D, state: RenderState) {
   renderGroundGrid(ctx, state.gridSize, state.environment.toxicity, variance);
 
   // 5. Gini cracks
-  renderGiniCracks(ctx, state.gridSize, state.environment.giniCoefficient);
+  renderGiniCracks(ctx, state.gridSize, state.environment.giniCoefficient ?? 0);
 
   // 5.5. Network topology web
   if (state.overlays.networkWeb) {

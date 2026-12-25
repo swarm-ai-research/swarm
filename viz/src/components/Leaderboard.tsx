@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { useSimulation } from "@/state/use-simulation";
 import { useIsMobile } from "@/state/use-media-query";
+import { formatNullable } from "@/utils/format";
 
 const STORAGE_KEY = "swarm-leaderboard";
 const MAX_ENTRIES = 10;
@@ -14,7 +15,7 @@ export interface LeaderboardEntry {
   nEpochs: number;
   seed: number | null;
   finalToxicity: number;
-  finalGini: number;
+  finalGini: number | null;
   finalWelfare: number;
   finalAvgP: number;
 }
@@ -53,9 +54,10 @@ export function recordToLeaderboard(data: import("@/data/types").SimulationData)
 
   const existing = loadEntries().filter((e) => e.id !== data.simulation_id);
   // Sort by composite score: high welfare + high avgP + low toxicity + low gini
+  // (undefined gini scores as worst case, so it never helps an entry)
   const scored = [...existing, entry].map((e) => ({
     ...e,
-    score: e.finalWelfare * 0.3 + e.finalAvgP * 30 - e.finalToxicity * 20 - e.finalGini * 10,
+    score: e.finalWelfare * 0.3 + e.finalAvgP * 30 - e.finalToxicity * 20 - (e.finalGini ?? 1) * 10,
   }));
   scored.sort((a, b) => b.score - a.score);
   saveEntries(scored.map(({ score: _, ...rest }) => rest));
@@ -100,8 +102,8 @@ export function Leaderboard() {
                   T:{(e.finalToxicity * 100).toFixed(0)}%
                 </span>
                 <span className="text-accent">P:{e.finalAvgP.toFixed(2)}</span>
-                <span style={{ color: e.finalGini < 0.3 ? "#6FCF97" : "#F2994A" }}>
-                  G:{e.finalGini.toFixed(2)}
+                <span style={{ color: e.finalGini !== null && e.finalGini < 0.3 ? "#6FCF97" : "#F2994A" }}>
+                  G:{formatNullable(e.finalGini)}
                 </span>
                 <span className="text-info">W:{e.finalWelfare.toFixed(0)}</span>
               </div>

@@ -305,7 +305,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     if (snapshots.length === 0) return 0;
 
     const maxToxicity = Math.max(...snapshots.map((s) => s.toxicity_rate));
-    const maxGini = Math.max(...snapshots.map((s) => s.gini_coefficient));
+    const maxGini = Math.max(...snapshots.map((s) => s.gini_coefficient ?? 0));
     const minWelfare = Math.min(...snapshots.map((s) => s.total_welfare));
     const maxFrozen = Math.max(...snapshots.map((s) => s.n_frozen));
 

@@ -52,6 +52,9 @@ class TestMeanAbsDifference:
             mean_abs_difference([95, 101, 110])
         )
 
+    def test_no_cancellation_for_large_values(self):
+        assert mean_abs_difference([1e16 + d for d in (0, 2, 4, 6)]) == 2.5
+
     def test_equals_twice_mean_times_gini(self):
         values = [1.0, 2.0, 3.0, 4.0]
         assert mean_abs_difference(values) == pytest.approx(2 * 2.5 * gini(values))
@@ -95,8 +98,8 @@ class TestSignedCallers:
         assert "Payoff Std: 6.2000" in report
 
     def test_dashboard_cards_accept_undefined_gini(self):
-        pytest.importorskip("matplotlib")
-        from swarm.analysis.dashboard_cards import _build_card_dicts
+        plt = pytest.importorskip("matplotlib.pyplot")
+        from swarm.analysis.dashboard_cards import _build_card_dicts, plot_metric_card
 
         (card,) = _build_card_dicts(
             {"gini_coefficient": 0.3}, ["gini_coefficient"], {"gini_coefficient": None}
@@ -105,4 +108,9 @@ class TestSignedCallers:
         (card,) = _build_card_dicts(
             {"gini_coefficient": None}, ["gini_coefficient"], {"gini_coefficient": 0.3}
         )
-        assert format(card["value"], card["fmt"]) == "nan"
+        assert "delta" not in card
+
+        _, ax = plt.subplots()
+        plot_metric_card(ax, card["value"], label=card["label"], fmt=card["fmt"])
+        assert "n/a" in [t.get_text() for t in ax.texts]
+        plt.close(ax.figure)

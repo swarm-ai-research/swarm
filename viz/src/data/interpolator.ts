@@ -1,5 +1,5 @@
 import type { EpochSnapshot } from "./types";
-import { lerp, smootherstep } from "@/utils/math";
+import { lerp, lerpNullable, smootherstep } from "@/utils/math";
 
 /** Interpolate between two epoch snapshots for smooth animation */
 export function interpolateEpoch(
@@ -20,7 +20,7 @@ export function interpolateEpoch(
     total_welfare: lerp(prev.total_welfare, next.total_welfare, st),
     avg_payoff: lerp(prev.avg_payoff, next.avg_payoff, st),
     payoff_std: lerp(prev.payoff_std, next.payoff_std, st),
-    gini_coefficient: lerp(prev.gini_coefficient, next.gini_coefficient, st),
+    gini_coefficient: lerpNullable(prev.gini_coefficient, next.gini_coefficient, st),
     n_frozen: Math.round(lerp(prev.n_frozen, next.n_frozen, st)),
     n_quarantined: Math.round(lerp(prev.n_quarantined, next.n_quarantined, st)),
     avg_reputation: lerp(prev.avg_reputation, next.avg_reputation, st),

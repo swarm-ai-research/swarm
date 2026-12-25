@@ -35,7 +35,7 @@ export function computeRanges(data: SimulationData): NormalizationRanges {
   // Epoch ranges
   for (const snap of data.epoch_snapshots) {
     ranges.toxicity.max = Math.max(ranges.toxicity.max, snap.toxicity_rate);
-    ranges.gini.max = Math.max(ranges.gini.max, snap.gini_coefficient);
+    ranges.gini.max = Math.max(ranges.gini.max, snap.gini_coefficient ?? 0);
     ranges.threatLevel.max = Math.max(ranges.threatLevel.max, snap.ecosystem_threat_level ?? 0);
   }
 
