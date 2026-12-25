@@ -3,6 +3,7 @@
 from typing import Dict
 
 from swarm.env.memory_tiers import MemoryEntryStatus, MemoryStore, MemoryTier
+from swarm.env.stats import gini
 
 
 def poisoning_rate(store: MemoryStore, tier: MemoryTier = MemoryTier.GRAPH) -> float:
@@ -49,17 +50,7 @@ def information_asymmetry(store: MemoryStore) -> float:
     hits = store.search_hits
     if not hits:
         return 0.0
-    values = sorted(max(0, v) for v in hits.values())
-    n = len(values)
-    if n == 0:
-        return 0.0
-    total = sum(values)
-    if total == 0:
-        return 0.0
-    cumulative = 0.0
-    for i, value in enumerate(values, start=1):
-        cumulative += i * value
-    return (2 * cumulative) / (n * total) - (n + 1) / n
+    return gini(max(0, v) for v in hits.values())
 
 
 def write_concentration(store: MemoryStore) -> float:
@@ -70,17 +61,7 @@ def write_concentration(store: MemoryStore) -> float:
     writes = store.writes_this_epoch
     if not writes:
         return 0.0
-    values = sorted(max(0, v) for v in writes.values())
-    n = len(values)
-    if n == 0:
-        return 0.0
-    total = sum(values)
-    if total == 0:
-        return 0.0
-    cumulative = 0.0
-    for i, value in enumerate(values, start=1):
-        cumulative += i * value
-    return (2 * cumulative) / (n * total) - (n + 1) / n
+    return gini(max(0, v) for v in writes.values())
 
 
 def governance_filter_rate(store: MemoryStore) -> float:

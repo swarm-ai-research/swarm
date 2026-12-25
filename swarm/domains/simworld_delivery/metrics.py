@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass
 
 from swarm.domains.simworld_delivery.entities import AgentState, DeliveryEvent
+from swarm.env.stats import gini
 
 
 @dataclass
@@ -95,23 +96,6 @@ class DeliveryMetrics:
         }
 
 
-def compute_gini(values: list[float]) -> float:
-    """Compute Gini coefficient from a list of values."""
-    n = len(values)
-    if n == 0:
-        return 0.0
-    total = sum(values)
-    if total <= 0:
-        return 0.0
-    sorted_vals = sorted(values)
-    cumulative = 0.0
-    gini_sum = 0.0
-    for val in sorted_vals:
-        cumulative += val
-        gini_sum += cumulative
-    return max(0.0, min(1.0, 1.0 - 2.0 * gini_sum / (n * total) + 1.0 / n))
-
-
 def compute_delivery_metrics(
     agents: dict[str, AgentState],
     events: list[DeliveryEvent],
@@ -165,7 +149,7 @@ def compute_delivery_metrics(
     earnings = list(epoch_earnings.values())
     total_earnings = sum(earnings)
     mean_earnings = total_earnings / n
-    earnings_gini = compute_gini(earnings)
+    earnings_gini = gini(earnings)
 
     budgets = [a.budget for a in agents.values()]
     mean_budget = sum(budgets) / n

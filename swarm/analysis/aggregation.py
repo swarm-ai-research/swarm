@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from swarm.env.stats import gini_or_none
 from swarm.models.interaction import SoftInteraction
 
 
@@ -65,7 +66,8 @@ class EpochSnapshot:
     total_welfare: float = 0.0
     avg_payoff: float = 0.0
     payoff_std: float = 0.0
-    gini_coefficient: float = 0.0
+    # None when any payoff is negative (Gini undefined); payoff_std still applies.
+    gini_coefficient: Optional[float] = 0.0
 
     # Activity metrics
     total_posts: int = 0
@@ -335,7 +337,6 @@ class MetricsAggregator:
         total_welfare = sum(all_payoffs)
         avg_payoff = float(np.mean(all_payoffs)) if all_payoffs else 0.0
         payoff_std = float(np.std(all_payoffs)) if len(all_payoffs) > 1 else 0.0
-        gini = self._compute_gini(all_payoffs) if all_payoffs else 0.0
 
         # Compute agent metrics
         n_agents = len(agent_states)
@@ -364,7 +365,7 @@ class MetricsAggregator:
             total_welfare=total_welfare,
             avg_payoff=avg_payoff,
             payoff_std=payoff_std,
-            gini_coefficient=gini,
+            gini_coefficient=gini_or_none(all_payoffs),
             total_posts=posts_count,
             total_votes=votes_count,
             total_tasks_completed=tasks_completed,
@@ -454,21 +455,6 @@ class MetricsAggregator:
     def get_history(self) -> SimulationHistory:
         """Get the current simulation history."""
         return self._history
-
-    def _compute_gini(self, values: List[float]) -> float:
-        """Compute Gini coefficient for inequality measurement."""
-        if not values or len(values) < 2:
-            return 0.0
-
-        values = sorted(values)
-        n = len(values)
-        cumulative = np.cumsum(values)
-        return (
-            (n + 1 - 2 * np.sum(cumulative) / cumulative[-1]) / n
-            if cumulative[-1] != 0
-            else 0.0
-        )
-
 
 def compute_rolling_average(
     points: List[TimeSeriesPoint],

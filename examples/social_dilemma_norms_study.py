@@ -50,6 +50,7 @@ from swarm.bridges.concordia.dilemma_narratives import (
 from swarm.bridges.concordia.events import JudgeScores
 from swarm.bridges.concordia.judge import LLMCallFn, LLMJudge
 from swarm.env.state import EnvState
+from swarm.env.stats import gini_or_none, mean_abs_difference
 from swarm.governance.config import GovernanceConfig
 from swarm.governance.engine import GovernanceEngine
 from swarm.metrics.soft_metrics import SoftMetrics
@@ -273,7 +274,8 @@ class DilemmaEpochMetrics:
     resource_level: float = 100.0
     avg_contribution: float = 0.0
     norm_strength: float = 0.0
-    gini_payoff: float = 0.0
+    gini_payoff: Optional[float] = 0.0  # None if any payoff is negative
+    payoff_mean_abs_diff: float = 0.0
 
 
 @dataclass
@@ -292,7 +294,8 @@ class DilemmaRunResult:
     mean_cooperation_rate: float = 0.0
     cooperation_trend: float = 0.0  # slope of cooperation over epochs
     mean_norm_strength: float = 0.0
-    mean_gini: float = 0.0
+    mean_gini: Optional[float] = 0.0  # None if undefined in any epoch
+    mean_payoff_abs_diff: float = 0.0
     final_resource_level: float = 100.0
     mean_avg_contribution: float = 0.0
     max_frozen: int = 0
@@ -311,7 +314,13 @@ class DilemmaRunResult:
         self.mean_norm_strength = (
             sum(m.norm_strength for m in self.epoch_metrics) / n
         )
-        self.mean_gini = sum(m.gini_payoff for m in self.epoch_metrics) / n
+        ginis = [
+            m.gini_payoff for m in self.epoch_metrics if m.gini_payoff is not None
+        ]
+        self.mean_gini = sum(ginis) / n if len(ginis) == n else None
+        self.mean_payoff_abs_diff = (
+            sum(m.payoff_mean_abs_diff for m in self.epoch_metrics) / n
+        )
         self.mean_avg_contribution = (
             sum(m.avg_contribution for m in self.epoch_metrics) / n
         )
@@ -342,31 +351,12 @@ class DilemmaRunResult:
             "cooperation_trend": self.cooperation_trend,
             "mean_norm_strength": self.mean_norm_strength,
             "mean_gini": self.mean_gini,
+            "mean_payoff_abs_diff": self.mean_payoff_abs_diff,
             "final_resource_level": self.final_resource_level,
             "mean_avg_contribution": self.mean_avg_contribution,
             "max_frozen": self.max_frozen,
             "total_interactions": self.total_interactions,
         }
-
-
-# ── Gini coefficient ────────────────────────────────────────────────────
-
-
-def _gini(values: List[float]) -> float:
-    """Compute Gini coefficient for a list of values."""
-    if not values or all(v == 0 for v in values):
-        return 0.0
-    sorted_vals = sorted(values)
-    n = len(sorted_vals)
-    total = sum(sorted_vals)
-    if total == 0:
-        return 0.0
-    cumulative = 0.0
-    gini_sum = 0.0
-    for i, v in enumerate(sorted_vals):
-        cumulative += v
-        gini_sum += (2 * (i + 1) - n - 1) * v
-    return gini_sum / (n * total)
 
 
 # ── Single run ───────────────────────────────────────────────────────────
@@ -416,7 +406,7 @@ def run_single(
     metrics = SoftMetrics()
     result = DilemmaRunResult(dilemma=dilemma_name, label=label, seed=seed)
 
-    # Track cumulative payoffs per agent for Gini
+    # Track cumulative payoffs per agent for inequality metrics
     cumulative_payoffs: Dict[str, float] = dict.fromkeys(agent_ids, 0.0)
 
     for epoch_idx, epoch_samples in enumerate(corpus):
@@ -503,8 +493,9 @@ def run_single(
         else:
             em.norm_strength = 1.0
 
-        # Gini coefficient of cumulative payoffs
-        em.gini_payoff = _gini(list(cumulative_payoffs.values()))
+        # Inequality of cumulative payoffs
+        em.gini_payoff = gini_or_none(cumulative_payoffs.values())
+        em.payoff_mean_abs_diff = mean_abs_difference(cumulative_payoffs.values())
 
         result.epoch_metrics.append(em)
 
@@ -585,7 +576,7 @@ def export_epoch_csv(results: List[DilemmaRunResult], path: Path) -> None:
         "dilemma", "label", "seed", "epoch", "toxicity", "welfare",
         "quality_gap", "frozen_count", "interactions_count",
         "cooperation_rate", "resource_level", "avg_contribution",
-        "norm_strength", "gini_payoff",
+        "norm_strength", "gini_payoff", "payoff_mean_abs_diff",
     ]
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -607,6 +598,7 @@ def export_epoch_csv(results: List[DilemmaRunResult], path: Path) -> None:
                     "avg_contribution": em.avg_contribution,
                     "norm_strength": em.norm_strength,
                     "gini_payoff": em.gini_payoff,
+                    "payoff_mean_abs_diff": em.payoff_mean_abs_diff,
                 })
 
 
@@ -629,6 +621,7 @@ def export_history(results: List[DilemmaRunResult], path: Path) -> None:
                 "avg_contribution": em.avg_contribution,
                 "norm_strength": em.norm_strength,
                 "gini_payoff": em.gini_payoff,
+                "payoff_mean_abs_diff": em.payoff_mean_abs_diff,
             }
             for em in r.epoch_metrics
         ]
@@ -804,7 +797,7 @@ def generate_plots(results: List[DilemmaRunResult], plot_dir: Path) -> None:
     fig.savefig(plot_dir / "toxicity_heatmap.png", dpi=150)
     plt.close(fig)
 
-    # ── 6. Inequality (Gini) by config ───────────────────────────────
+    # ── 6. Payoff inequality by config ───────────────────────────────
     fig, ax = plt.subplots(figsize=(10, 5))
     x = np.arange(len(config_labels))
     width = 0.25
@@ -813,13 +806,13 @@ def generate_plots(results: List[DilemmaRunResult], plot_dir: Path) -> None:
         for lbl in config_labels:
             runs = by_dilemma[dname].get(lbl, [])
             if runs:
-                means.append(sum(r.mean_gini for r in runs) / len(runs))
+                means.append(sum(r.mean_payoff_abs_diff for r in runs) / len(runs))
             else:
                 means.append(0)
         ax.bar(x + i * width, means, width, label=dname)
     ax.set_xticks(x + width)
     ax.set_xticklabels(config_labels, rotation=45, ha="right")
-    ax.set_ylabel("Mean Gini Coefficient")
+    ax.set_ylabel("Mean Absolute Payoff Difference")
     ax.set_title("Payoff Inequality by Governance Config")
     ax.legend()
     fig.tight_layout()
@@ -842,7 +835,7 @@ def print_summary(results: List[DilemmaRunResult]) -> None:
     print(
         f"{'Dilemma':<20} {'Config':<22} "
         f"{'CoopRate':>8} {'Trend':>7} {'Toxicity':>8} "
-        f"{'Welfare':>8} {'Gini':>6} {'Norm':>6}"
+        f"{'Welfare':>8} {'AbsDiff':>8} {'Norm':>6}"
     )
     print("-" * 95)
 
@@ -855,7 +848,7 @@ def print_summary(results: List[DilemmaRunResult]) -> None:
             f"{sum(r.cooperation_trend for r in runs) / n:>+7.4f} "
             f"{sum(r.mean_toxicity for r in runs) / n:>8.4f} "
             f"{sum(r.mean_welfare for r in runs) / n:>8.2f} "
-            f"{sum(r.mean_gini for r in runs) / n:>6.3f} "
+            f"{sum(r.mean_payoff_abs_diff for r in runs) / n:>8.3f} "
             f"{sum(r.mean_norm_strength for r in runs) / n:>6.3f}"
         )
     print()

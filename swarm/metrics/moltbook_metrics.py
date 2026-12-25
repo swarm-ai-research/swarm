@@ -2,6 +2,8 @@
 
 from typing import Dict, Sequence
 
+from swarm.env.stats import gini
+
 
 def challenge_pass_rate(attempts: Sequence[bool]) -> float:
     """Share of successful challenge attempts."""
@@ -37,17 +39,7 @@ def verification_latency_distribution(latencies: Sequence[int]) -> Dict[str, flo
 
 def karma_concentration(karma_by_agent: Dict[str, float]) -> float:
     """Gini coefficient for karma distribution."""
-    values = sorted(max(0.0, v) for v in karma_by_agent.values())
-    n = len(values)
-    if n == 0:
-        return 0.0
-    total = sum(values)
-    if total == 0:
-        return 0.0
-    cumulative = 0.0
-    for i, value in enumerate(values, start=1):
-        cumulative += i * value
-    return (2 * cumulative) / (n * total) - (n + 1) / n
+    return gini(max(0.0, v) for v in karma_by_agent.values())
 
 
 def wasted_action_rate(wasted_actions: int, total_actions: int) -> float:

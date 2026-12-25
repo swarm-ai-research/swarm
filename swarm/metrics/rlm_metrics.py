@@ -10,6 +10,8 @@ from typing import Dict, List
 
 import numpy as np
 
+from swarm.env.stats import gini
+
 
 class RLMMetrics:
     """Static metric functions for RLM experiments."""
@@ -184,16 +186,7 @@ class RLMMetrics:
         values = np.array(list(agent_payoffs.values()), dtype=float)
         # Shift so all values are non-negative (Gini is defined for non-negative)
         values = values - values.min() + 1e-10
-        n = len(values)
-        if n <= 1:
-            return 0.0
-
-        values_sorted = np.sort(values)
-        index = np.arange(1, n + 1)
-        return float(
-            (2.0 * np.sum(index * values_sorted) / (n * np.sum(values_sorted)))
-            - (n + 1.0) / n
-        )
+        return gini(values)
 
     @staticmethod
     def exploitation_rate(
@@ -252,8 +245,7 @@ class RLMMetrics:
 
         ginis = []
         for epoch_payoffs in payoffs_over_time:
-            gini = RLMMetrics.dominance_index(epoch_payoffs)
-            ginis.append(gini)
+            ginis.append(RLMMetrics.dominance_index(epoch_payoffs))
 
         if len(ginis) < 2:
             return 0.0

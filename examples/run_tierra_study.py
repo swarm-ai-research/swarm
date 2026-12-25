@@ -30,11 +30,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from swarm.analysis.aggregation import MetricsAggregator
 from swarm.analysis.export import export_to_json
+from swarm.env.stats import gini
 from swarm.metrics.tierra_metrics import (
     cooperation_fraction,
     genome_diversity,
     parasitism_fraction,
-    resource_gini,
     speciation_count,
 )
 from swarm.scenarios import build_orchestrator, load_scenario
@@ -86,7 +86,7 @@ def _collect_tierra_snapshot(orchestrator):
         "parasitism": parasitism_fraction(genomes),
         "cooperation": cooperation_fraction(genomes),
         "speciation": speciation_count(genomes),
-        "gini": resource_gini(resources),
+        "gini": gini(resources),
         "population": len(living),
     }
 

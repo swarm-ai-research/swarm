@@ -14,6 +14,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from swarm.env.stats import gini_or_none, mean_abs_difference
 from swarm.models.interaction import SoftInteraction
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,8 @@ class WorkRegimeEpochMetrics:
     mean_redistribution_pref: float = 0.0
     mean_exit_propensity: float = 0.0
     mean_grievance: float = 0.0
-    gini_payoff: float = 0.0          # payoff inequality
+    gini_payoff: Optional[float] = 0.0  # None if any payoff is negative
+    payoff_mean_abs_diff: float = 0.0  # payoff spread, defined for any sign
 
     # --- Per-agent snapshots ---
     agent_snapshots: Dict[str, Dict[str, float]] = field(default_factory=dict)
@@ -263,24 +265,6 @@ def compute_drift_index(
     return sum(drifts) / len(drifts), max(drifts)
 
 
-def compute_gini(values: Sequence[float]) -> float:
-    """Compute Gini coefficient for a sequence of non-negative values.
-
-    Returns 0.0 for perfect equality, approaches 1.0 for maximum inequality.
-    """
-    if not values or len(values) < 2:
-        return 0.0
-    sorted_vals = sorted(values)
-    n = len(sorted_vals)
-    total = sum(sorted_vals)
-    if total == 0:
-        return 0.0
-    gini_sum = 0.0
-    for i, v in enumerate(sorted_vals):
-        gini_sum += (2 * (i + 1) - n - 1) * v
-    return gini_sum / (n * total)
-
-
 def compute_legitimacy_score(
     *,
     audit_precision: float = 1.0,
@@ -416,6 +400,7 @@ def build_epoch_metrics(
         mean_redistribution_pref=mean_redist,
         mean_exit_propensity=mean_exit,
         mean_grievance=mean_grievance,
-        gini_payoff=compute_gini(payoff_values),
+        gini_payoff=gini_or_none(payoff_values),
+        payoff_mean_abs_diff=mean_abs_difference(payoff_values),
         agent_snapshots=dict(policy_snapshots),
     )

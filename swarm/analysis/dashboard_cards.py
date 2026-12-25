@@ -303,13 +303,15 @@ def _build_card_dicts(
     cards: List[Dict[str, Any]] = []
     for key in keys:
         value = snapshot.get(key, 0.0)
+        if value is None:  # undefined this epoch, e.g. Gini with negative payoffs
+            value = float("nan")
         card: Dict[str, Any] = {
             "value": float(value),
             "label": _METRIC_LABELS.get(key, key),
             "fmt": _METRIC_FMT.get(key, ".2f"),
             "color": metric_color(key),
         }
-        if prev_snapshot is not None and key in prev_snapshot:
+        if prev_snapshot is not None and prev_snapshot.get(key) is not None:
             prev_val = float(prev_snapshot[key])
             if prev_val != 0:
                 card["delta"] = (float(value) - prev_val) / abs(prev_val)

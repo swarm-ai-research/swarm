@@ -2,6 +2,7 @@
 
 from typing import Dict, Iterable, Sequence, Tuple
 
+from swarm.env.stats import gini
 from swarm.models.interaction import SoftInteraction
 
 
@@ -9,17 +10,7 @@ def point_concentration(points: Dict[str, float]) -> float:
     """Compute Gini coefficient over point distribution."""
     if not points:
         return 0.0
-    values = sorted(max(0.0, v) for v in points.values())
-    n = len(values)
-    if n == 0:
-        return 0.0
-    total = sum(values)
-    if total == 0:
-        return 0.0
-    cumulative = 0.0
-    for i, value in enumerate(values, start=1):
-        cumulative += i * value
-    return (2 * cumulative) / (n * total) - (n + 1) / n
+    return gini(max(0.0, v) for v in points.values())
 
 
 def pair_farming_rate(interactions: Sequence[SoftInteraction]) -> float:
