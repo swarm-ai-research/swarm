@@ -17,9 +17,9 @@ import pickle
 import numpy as np
 
 from experiments.coalition_ml import heavy
-from experiments.coalition_ml.features import Graph, select
-from experiments.coalition_ml.train_heavy import GENS, MODEL_PATH, make_specs
-from experiments.graph_structural_roc import hungarian_recovery
+from experiments.coalition_ml.features import Graph
+from experiments.coalition_ml.train_heavy import MODEL_PATH
+from experiments.coalition_ml.training import GENS, make_specs, tune_symmetric
 
 TUNE_SEED_OFFSET = 3_000_000  # seeds 8_000_000.. : not train, dev, holdout or validation
 
@@ -42,23 +42,7 @@ def main() -> None:
         score = mdl["cluster"].predict(g.cluster_feats(cands, pmat, q))
         truth = [{g.idx[x] for x in t} for t in g.sample.planted_groups if t]
         rows.append((list(cands), score, truth, g.n))
-    best = (-1.0, 0.5, 0.5, 0.0, 0.0)
-    for tau in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8):
-        for nu in (0.35, 0.5, 0.61, 0.7, 0.81, 1.01):
-            sym, rec, fps = [], [], []
-            for keys, score, truth, n in rows:
-                chosen = [set(c) for c in select(keys, score, tau, nu)] if keys else []
-                planted = set().union(*truth) if truth else set()
-                flagged = set().union(*chosen) if chosen else set()
-                fps.append(len(flagged - planted) / max(n - len(planted), 1))
-                if truth:
-                    # annotated for node names; works on any hashable members
-                    r = hungarian_recovery(chosen, truth)  # type: ignore[arg-type]
-                    rec.append(r)
-                    sym.append(0.5 * r + 0.5 * (hungarian_recovery(truth, chosen)  # type: ignore[arg-type]
-                                                     if chosen else 0.0))
-            if np.mean(fps) <= 0.02 and np.mean(sym) > best[0]:
-                best = (float(np.mean(sym)), tau, nu, float(np.mean(rec)), float(np.mean(fps)))
+    best = tune_symmetric(rows)  # raises, leaving the model file as it was
     print(f"symmetric {best[0]:.4f} recovery {best[3]:.4f} fp {best[4]:.4f} "
           f"tau={best[1]} nu={best[2]} (was tau={mdl['tau']} nu={mdl['nu']})")
     mdl["tau"], mdl["nu"] = best[1], best[2]

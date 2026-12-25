@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Set, Tuple
 
 import numpy as np
 
+from experiments.coalition_ml.cliques import component_cliques, components
 from experiments.graph_structural_roc import DetectorOutput, GraphSample
 
 NODE_F = ["rec_in", "rec_out", "clust_m", "clust_u", "cos2", "in_from_mut",
@@ -173,24 +174,6 @@ class View:
         ])
 
 
-def _cliques(adj: Dict[int, Set[int]]) -> List[Set[int]]:
-    out: List[Set[int]] = []
-
-    def bk(r: Set[int], p: Set[int], x: Set[int]) -> None:
-        if not p and not x:
-            if len(r) >= MIN_SIZE:
-                out.append(r)
-            return
-        pivot = max(p | x, key=lambda z: len(adj[z] & p))
-        for v in list(p - adj[pivot]):
-            bk(r | {v}, p & adj[v], x & adj[v])
-            p = p - {v}
-            x = x | {v}
-
-    bk(set(), set(adj), set())
-    return out
-
-
 SET_F = ["size", "miss", "recip", "mult", "ext_max", "ext_half", "q_mean",
          "q_min", "p_mean", "p_min", "is_merge", "miss_x_size", "recip0",
          "mult_x_merge"]
@@ -202,11 +185,17 @@ def candidates(pmat: np.ndarray, pair_t: float) -> Dict[frozenset, bool]:
     coalitions sharing most members; the set stage decides which)."""
     g = pmat > pair_t
     active = np.where(g.any(1))[0]
-    if not len(active) or len(active) > 60:
-        return {}
     adj = {int(x): set(np.where(g[x])[0].tolist()) for x in active}
-    cl = _cliques(adj)[:60]
+    out: Dict[frozenset, bool] = {}
+    for comp in components(adj):
+        cl = component_cliques(adj, comp, pmat, max_out=60, min_size=MIN_SIZE)
+        out.update(_with_unions(cl))
+    return out
+
+
+def _with_unions(cl: List[Set[int]]) -> Dict[frozenset, bool]:
     out: Dict[frozenset, bool] = {frozenset(c): False for c in cl}
+    limit = max(150, len(cl) + 90)
     frontier = cl
     for _ in range(2):
         nxt = []
@@ -215,7 +204,7 @@ def candidates(pmat: np.ndarray, pair_t: float) -> Dict[frozenset, bool]:
                 a, b = frontier[x], cl[y]
                 if a != b and len(a & b) >= min(len(a), len(b)) - 1:
                     un = frozenset(a | b)
-                    if un not in out and len(out) < 150:
+                    if un not in out and len(out) < limit:
                         out[un] = True
                         nxt.append(set(un))
         frontier = nxt
@@ -318,7 +307,7 @@ def fit(n_graphs: int = 2400) -> None:
     """Refit ``lite_weights.json``. Needs scikit-learn (fit time only)."""
     import time
 
-    from experiments.coalition_ml.train_heavy import GENS, make_specs
+    from experiments.coalition_ml.training import GENS, NoFeasibleThreshold, make_specs
     from experiments.graph_structural_roc import hungarian_recovery
 
     t0 = time.time()
@@ -384,6 +373,8 @@ def fit(n_graphs: int = 2400) -> None:
                 if np.mean(fps) <= 0.02 and np.mean(sym) > best[0]:
                     best = (float(np.mean(sym)), pt, st, nu, float(np.mean(rec)),
                             float(np.mean(fps)), st_w)
+    if best[0] < 0:
+        raise NoFeasibleThreshold(0.02)
     w.update({"set": best[6], "pair_t": best[1], "set_t": best[2], "nu": best[3]})
     n_params = sum(a.size for k in STAGES for a in w[k].values())
     w["info"] = {"graphs": n_graphs, "train_symmetric": best[0], "train_recovery": best[4],

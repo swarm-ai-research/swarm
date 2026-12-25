@@ -17,6 +17,7 @@ from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 import numpy as np
 
 from experiments import coalition_peel_split as cps
+from experiments.coalition_ml.cliques import component_cliques, components
 from experiments.graph_structural_roc import GraphSample
 
 NODE_BASE = [
@@ -262,45 +263,28 @@ class Graph:
 
         for t in (0.3, 0.5, 0.7):
             g = pmat > t
-            active = set(np.where(g.any(1))[0].tolist())
-            if not active or len(active) > 60:
-                continue
-            adj = {x: set(np.where(g[x])[0].tolist()) for x in active}
-            # _maximal_cliques is annotated for node names but only needs hashables
-            cliques: List[Set[int]] = [
-                c for c in cps._maximal_cliques(adj, active)  # type: ignore[arg-type, misc]
-                if len(c) >= 3]
-            for c in cliques[:150]:
-                add(set(c), f"clique{int(t * 10)}")
-            # near-clique merge (a missing edge fragments one coalition)
-            merged = [set(c) for c in cliques[:80]]
-            changed = True
-            while changed:
-                changed = False
-                merged.sort(key=lambda c: (-len(c), sorted(c)))
-                for x in range(len(merged)):
-                    for y in range(x + 1, len(merged)):
-                        if len(merged[x] & merged[y]) >= min(len(merged[x]), len(merged[y])) - 1:
-                            merged[x] = merged[x] | merged[y]
-                            del merged[y]
-                            changed = True
+            adj = {int(x): set(np.where(g[x])[0].tolist()) for x in np.where(g.any(1))[0]}
+            for comp in components(adj):
+                cliques = component_cliques(adj, comp, pmat, max_out=150)
+                for c in cliques:
+                    add(set(c), f"clique{int(t * 10)}")
+                # near-clique merge (a missing edge fragments one coalition)
+                merged = [set(c) for c in cliques[:80]]
+                changed = True
+                while changed:
+                    changed = False
+                    merged.sort(key=lambda c: (-len(c), sorted(c)))
+                    for x in range(len(merged)):
+                        for y in range(x + 1, len(merged)):
+                            if len(merged[x] & merged[y]) >= min(len(merged[x]), len(merged[y])) - 1:
+                                merged[x] = merged[x] | merged[y]
+                                del merged[y]
+                                changed = True
+                                break
+                        if changed:
                             break
-                    if changed:
-                        break
-            for c in merged:
-                add(c, f"merge{int(t * 10)}")
-            # connected components
-            seen: Set[int] = set()
-            for x in sorted(active):
-                if x in seen:
-                    continue
-                comp, stack = set(), [x]
-                while stack:
-                    z = stack.pop()
-                    if z not in comp:
-                        comp.add(z)
-                        stack.extend(adj[z] - comp)
-                seen |= comp
+                for c in merged:
+                    add(c, f"merge{int(t * 10)}")
                 if len(comp) <= 12:
                     add(comp, f"comp{int(t * 10)}")
         # greedy expansion from each likely member: add nodes whose mean

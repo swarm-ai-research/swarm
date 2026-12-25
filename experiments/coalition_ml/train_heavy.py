@@ -12,6 +12,14 @@ parameters; the harness dev (0..) and holdout (100000..) seeds are never
 generated here.
 
     python -m experiments.coalition_ml.train_heavy [--graphs 2400]
+
+The ``oof_*`` numbers it reports are optimistic. Folds are split by graph
+within each stage, but not across stages: the node predictions feeding a pair
+fold's training rows come from node models that may have seen the held-out
+graphs' labels, and the set stage repeats this. The (tau, nu) picked here
+inherit the same bias. Use them to compare
+training runs, not as performance estimates: ``tune_heavy`` re-tunes on fresh
+graphs, and the harness dev/holdout panels are never trained on.
 """
 
 from __future__ import annotations
@@ -19,11 +27,10 @@ from __future__ import annotations
 import argparse
 import json
 import pickle
-import random
 import time
 from multiprocessing import Pool
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Tuple
 
 import numpy as np
 from lightgbm import LGBMClassifier, LGBMRegressor
@@ -33,68 +40,10 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from experiments import graph_structural_roc as gsr
-from experiments.coalition_ml.features import Graph, select
-from experiments.coalition_recovery_harness import generate_benign_heavy_tail
-from experiments.graph_structural_roc import hungarian_recovery
+from experiments.coalition_ml.features import Graph
+from experiments.coalition_ml.training import GENS, Spec, make_specs, tune_select
 
-TRAIN_SEED_BASE = 5_000_000
 MODEL_PATH = Path(__file__).resolve().parents[2] / "runs" / "coalition_ml" / "heavy_model.pkl"
-Spec = Tuple[str, Dict[str, Any], int]
-
-GENS: Dict[str, Callable[..., gsr.GraphSample]] = {
-    "overlap": gsr.generate_overlapping_coalitions,
-    "ring": gsr.generate_collusion_ring,
-    "sybil": gsr.generate_sybil_cluster,
-    "dance": gsr.generate_threshold_dancing,
-    "burst": gsr.generate_burst_coordination,
-    "benign": gsr.generate_benign,
-    "heavy_tail": generate_benign_heavy_tail,
-}
-
-
-def make_specs(n: int, seed: int = 0) -> List[Spec]:
-    rng = random.Random(seed)
-    specs: List[Spec] = []
-    for g in range(n):
-        r = rng.random()
-        sd = TRAIN_SEED_BASE + g
-        na = rng.randint(40, 90)
-        if r < 0.50:
-            specs.append(("overlap", {
-                "n_agents": na, "n_coalitions": rng.randint(2, 5),
-                "coalition_size": rng.randint(3, 7),
-                "overlap_fraction": rng.choice([0.0, 0.1, 0.2, 0.3, 0.4, 0.5]),
-                "background_density": rng.uniform(0.04, 0.09),
-                "coalition_density": rng.uniform(0.7, 0.95),
-                # hardening knobs, off a third of the time: without them
-                # "no inbound edge from an honest agent" and "any edge
-                # between suspects" are perfect shortcuts, and a model
-                # trained only on that scores 0 once they are closed
-                "inbound_ratio": rng.choice([0.0, 0.0, 0.25, 0.5, 1.0, 1.5]),
-                "cross_coalition_density": rng.choice([0.0, 0.0, 0.05, 0.1, 0.2])}, sd))
-        elif r < 0.58:
-            specs.append(("ring", {"n_agents": na, "ring_size": rng.randint(3, 8),
-                                   "background_density": rng.uniform(0.04, 0.09),
-                                   "ring_density": rng.uniform(0.6, 0.95),
-                                   "inbound_ratio": rng.choice([0.0, 0.0, 0.5, 1.0, 1.5])}, sd))
-        elif r < 0.66:
-            specs.append(("sybil", {"n_agents": na, "cluster_size": rng.randint(3, 8),
-                                    "counterparty_overlap": rng.uniform(0.7, 1.0)}, sd))
-        elif r < 0.74:
-            specs.append(("dance", {"n_agents": na, "cluster_size": rng.randint(4, 8),
-                                    "margin": rng.uniform(0.05, 0.5)}, sd))
-        elif r < 0.80:
-            specs.append(("burst", {"n_agents": na, "cluster_size": rng.randint(3, 8),
-                                    "n_bursts": rng.randint(1, 4)}, sd))
-        elif r < 0.90:
-            specs.append(("benign", {"n_agents": na,
-                                     "edge_density": rng.uniform(0.05, 0.14)}, sd))
-        else:
-            specs.append(("heavy_tail", {"n_agents": na,
-                                         "edge_density": rng.uniform(0.06, 0.13),
-                                         "pareto_alpha": rng.uniform(1.1, 2.0)}, sd))
-    return specs
 
 
 def build(spec: Spec) -> Graph:
@@ -185,28 +134,6 @@ def fit_stack(x: np.ndarray, y: np.ndarray, groups: np.ndarray, task: str,
     for tr, te in GroupKFold(folds).split(x, y, groups):
         oof[te] = Ensemble(task).fit(x[tr], y[tr]).predict(x[te])
     return oof, Ensemble(task).fit(x, y)
-
-
-def tune_select(per_graph, fp_cap: float = 0.02) -> Tuple[float, float, Dict[str, float]]:
-    best: Tuple[float, float, float, Dict[str, float]] = (-1.0, 0.5, 0.5, {})
-    for tau in (0.3, 0.4, 0.5, 0.6, 0.7):
-        for nu in (0.35, 0.5, 0.65, 0.8, 1.01):
-            rec, fps = [], []
-            for keys, score, truth, n, planted in per_graph:
-                chosen = select(keys, score, tau, nu)
-                flagged = set().union(*chosen) if chosen else set()
-                if truth:
-                    # annotated for node names; works on any hashable members
-                    rec.append(hungarian_recovery(
-                        [set(c) for c in chosen], truth))  # type: ignore[arg-type]
-                    neg = n - len(planted)
-                    fps.append(len(flagged - planted) / max(neg, 1))
-                else:
-                    fps.append(len(flagged) / n)
-            r, f = float(np.mean(rec)), float(np.mean(fps))
-            if f <= fp_cap and r > best[0]:
-                best = (r, tau, nu, {"oof_recovery": r, "oof_fp": f})
-    return best[1], best[2], best[3]
 
 
 def main() -> None:
