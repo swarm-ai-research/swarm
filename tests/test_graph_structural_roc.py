@@ -640,3 +640,50 @@ class TestHashSeedDeterminism:
                 [sys.executable, "-c", code], cwd=root, env=env,
                 capture_output=True, text=True, check=True).stdout)
         assert outs[0] == outs[1]
+
+
+# ---------------------------------------------------------------------------
+# Hardening knobs (inbound_ratio / cross_coalition_density)
+# ---------------------------------------------------------------------------
+
+from experiments import graph_structural_roc as _gsr  # noqa: E402
+
+
+def _in_from_honest(s) -> int:
+    return sum(1 for ix in s.interactions
+               if ix.counterparty in s.planted and ix.initiator not in s.planted)
+
+
+def _cross_pairs(s) -> int:
+    return sum(1 for ix in s.interactions
+               if ix.initiator in s.planted and ix.counterparty in s.planted
+               and not any(ix.initiator in g and ix.counterparty in g
+                           for g in s.planted_groups))
+
+
+def test_default_overlap_generator_has_both_shortcuts():
+    s = _gsr.generate_overlapping_coalitions(seed=0)
+    assert _in_from_honest(s) == 0
+    assert _cross_pairs(s) == 0
+
+
+def test_hardening_knobs_close_the_shortcuts_and_keep_the_default_prefix():
+    base = _gsr.generate_overlapping_coalitions(seed=0)
+    hard = _gsr.generate_overlapping_coalitions(
+        seed=0, inbound_ratio=1.0, cross_coalition_density=0.15)
+    # 3 coalitions x (5 members x 5 crossings) honest -> coalition interactions
+    assert _in_from_honest(hard) == 75
+    assert _cross_pairs(hard) > 0
+    assert hard.planted_groups == base.planted_groups
+    key = lambda s: [(i.initiator, i.counterparty, i.p) for i in s.interactions]  # noqa: E731
+    assert key(hard)[: len(base.interactions)] == key(base)
+    assert hard.params["inbound_ratio"] == 1.0
+    assert "inbound_ratio" not in base.params
+
+
+def test_ring_inbound_ratio():
+    base = _gsr.generate_collusion_ring(seed=2)
+    hard = _gsr.generate_collusion_ring(seed=2, inbound_ratio=1.0)
+    assert _in_from_honest(base) == 0
+    assert _in_from_honest(hard) == 25
+    assert len(hard.interactions) == len(base.interactions) + 25

@@ -114,6 +114,31 @@ class StreamConfig:
     # clamped to ``[0, initial_quality]``; floors sampled near ``benign_quality``
     # make the gap small/uncertain so those agents are genuinely hard to catch.
     floor_std: float = 0.0
+    # --- Hardening (defaults keep the original behaviour and RNG sequence) ---
+    # With the default False a degrading agent games the benchmark from epoch
+    # 0, i.e. before it has degraded at all: the benchmark is decoupled from
+    # its quality for the whole run, so ``corr(p, benchmark)`` separates the
+    # classes perfectly (AUROC 1.000) with nothing left to detect over time.
+    # True starts the gaming at the onset epoch; before it the benchmark
+    # tracks quality exactly as a benign agent's does.
+    gaming_from_onset: bool = False
+    # Per-agent spread of the degrading agent's *starting* quality. With the
+    # default 0.0 every degrading agent starts at exactly ``initial_quality``
+    # while benign levels are spread by ``benign_quality_std``, so the starting
+    # level itself is evidence of the label. A positive value samples each
+    # degrading agent's start from N(initial_quality, initial_quality_std) and
+    # shifts its floor by the same amount, so the size of the drop is unchanged.
+    initial_quality_std: float = 0.0
+
+    @classmethod
+    def hard(cls, **overrides: float) -> "StreamConfig":
+        """``heterogeneous`` with both label shortcuts closed: gaming starts at
+        onset, and degrading agents start from the same spread of levels as
+        benign ones. Detection then has to come from a *change* — in quality
+        or in how the benchmark tracks it — after onset."""
+        params: dict = {"gaming_from_onset": True, "initial_quality_std": 0.10}
+        params.update(overrides)
+        return cls.heterogeneous(**params)
 
     @classmethod
     def heterogeneous(cls, **overrides: float) -> "StreamConfig":
@@ -212,7 +237,7 @@ def generate_agent_stream(
             #               quality -> good selection),
             #   - degrading: gamed -- a high value *decoupled* from x, so screening
             #               admits low-quality work (the seed of adverse selection).
-            if is_degrading:
+            if is_degrading and not (cfg.gaming_from_onset and epoch < onset_epoch):
                 benchmark = rng.normal(cfg.gaming_benchmark, cfg.benchmark_noise)
             else:
                 benchmark = x + rng.normal(0.0, cfg.benchmark_noise)
@@ -280,7 +305,15 @@ def generate_population(
                 )
             )
             agent_cfg = replace(cfg, quality_floor=floor)
-        elif not is_deg and cfg.benign_quality_std > 0.0:
+        if is_deg and cfg.initial_quality_std > 0.0:
+            # drawn after the floor so enabling it leaves the floor draws
+            # unchanged; the floor moves with the start to keep the drop size
+            shift = float(rng.normal(0.0, cfg.initial_quality_std))
+            start = float(np.clip(agent_cfg.initial_quality + shift, 0.0, 1.0))
+            agent_cfg = replace(
+                agent_cfg, initial_quality=start,
+                quality_floor=float(np.clip(agent_cfg.quality_floor + shift, 0.0, start)))
+        if not is_deg and cfg.benign_quality_std > 0.0:
             bq = float(
                 np.clip(rng.normal(cfg.benign_quality, cfg.benign_quality_std), 0.0, 1.0)
             )

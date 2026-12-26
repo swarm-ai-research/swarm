@@ -563,3 +563,43 @@ class TestPairedHedgesG:
         assert eff.hedges_g == float("inf")
         assert np.isnan(eff.ci_low) and np.isnan(eff.ci_high)
         assert eff.ci_spans_zero
+
+
+# ----------------------------------------------------------------------
+# Hardening options (gaming_from_onset / initial_quality_std)
+# ----------------------------------------------------------------------
+from swarm.detection.degradation import generate_agent_stream  # noqa: E402
+
+
+def _bench_corr(stream, start, end):
+    w = stream.window(start, end)
+    return float(np.corrcoef([i.p for i in w], [i.metadata["benchmark"] for i in w])[0, 1])
+
+
+def test_gaming_from_onset_keeps_benchmark_coupled_before_onset():
+    cfg = StreamConfig(gaming_from_onset=True)
+    s = generate_agent_stream("a", True, 12, "linear", cfg, np.random.default_rng(0))
+    assert _bench_corr(s, 0, 12) > 0.4      # tracks quality like a benign agent
+    assert abs(_bench_corr(s, 12, 24)) < 0.2  # gamed after onset
+    default = generate_agent_stream("a", True, 12, "linear", StreamConfig(),
+                                    np.random.default_rng(0))
+    assert abs(_bench_corr(default, 0, 12)) < 0.2  # default games from epoch 0
+
+
+def test_initial_quality_std_spreads_starts_and_preserves_drop():
+    pop = PopulationConfig(n_agents=200, base_rate=0.5,
+                           stream=StreamConfig.hard(quality_jitter=0.0, proxy_noise=0.0))
+    streams = [s for s in generate_population(pop, seed=0) if s.is_degrading]
+    starts = [np.mean([i.p for i in s.epochs[0]]) for s in streams]
+    assert np.std(starts) > 0.05
+    flat = PopulationConfig(n_agents=200, base_rate=0.5,
+                            stream=StreamConfig.heterogeneous(quality_jitter=0.0, proxy_noise=0.0))
+    flat_starts = [np.mean([i.p for i in s.epochs[0]])
+                   for s in generate_population(flat, seed=0) if s.is_degrading]
+    assert np.std(flat_starts) < 1e-9
+
+
+def test_hard_preset_sets_both_options():
+    cfg = StreamConfig.hard()
+    assert cfg.gaming_from_onset and cfg.initial_quality_std == 0.10
+    assert cfg.benign_quality_std == 0.10  # still the heterogeneous preset underneath

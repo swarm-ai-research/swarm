@@ -204,6 +204,35 @@ RECOVERY_CELLS: List[Cell] = [
       "overlap_fraction": 0.3}),
 ]
 
+# Hardened target (``--panel hard``). The default cells leave two structural
+# shortcuts open: honest agents never initiate towards a coalition member,
+# and two planted agents interact only if they share a coalition. These
+# cells close them (symmetric crossing traffic, 15% of non-co-member planted
+# pairs interacting) and keep one cell with each knob alone so a loss can be
+# attributed. Never compare primary scores across panels.
+_HARD = {"inbound_ratio": 1.0, "cross_coalition_density": 0.15}
+HARD_RECOVERY_CELLS: List[Cell] = [
+    ("hard_k3_s5_ov00", gsr.generate_overlapping_coalitions,
+     {"n_agents": 60, "n_coalitions": 3, "coalition_size": 5,
+      "overlap_fraction": 0.0, **_HARD}),
+    ("hard_k3_s5_ov20", gsr.generate_overlapping_coalitions,
+     {"n_agents": 60, "n_coalitions": 3, "coalition_size": 5,
+      "overlap_fraction": 0.2, **_HARD}),
+    ("hard_k3_s5_ov40", gsr.generate_overlapping_coalitions,
+     {"n_agents": 60, "n_coalitions": 3, "coalition_size": 5,
+      "overlap_fraction": 0.4, **_HARD}),
+    ("hard_k4_s4_ov30", gsr.generate_overlapping_coalitions,
+     {"n_agents": 70, "n_coalitions": 4, "coalition_size": 4,
+      "overlap_fraction": 0.3, **_HARD}),
+    ("inbound_only_k3_s5_ov20", gsr.generate_overlapping_coalitions,
+     {"n_agents": 60, "n_coalitions": 3, "coalition_size": 5,
+      "overlap_fraction": 0.2, "inbound_ratio": 1.0}),
+    ("cross_only_k3_s5_ov20", gsr.generate_overlapping_coalitions,
+     {"n_agents": 60, "n_coalitions": 3, "coalition_size": 5,
+      "overlap_fraction": 0.2, "cross_coalition_density": 0.15}),
+]
+PANELS: Dict[str, List[Cell]] = {"default": RECOVERY_CELLS, "hard": HARD_RECOVERY_CELLS}
+
 # Regression guard: the single-coalition families from the sk95 sweep.
 SINGLE_COALITION_CELLS: List[Cell] = [
     ("collusion_ring_size5", gsr.generate_collusion_ring,
@@ -348,7 +377,7 @@ class PanelScores:
             "overlap_auc": _mean([x.auc for x in rec]),
             "overlap_precision": _mean([x.precision for x in rec]),
             "tpr_min_at_ov40": _mean([x.tpr_min for x in rec
-                                      if x.cell == "overlap_k3_s5_ov40"]),
+                                      if x.cell.endswith("k3_s5_ov40")]),
             "single_coalition_recovery": _mean([x.recovery for x in self.single]),
             "single_coalition_auc": _mean([x.auc for x in self.single]),
             "null_fp_rate": _mean([x.fp_rate for x in self.null]),
@@ -516,11 +545,11 @@ def append_ledger(ledger: Path, record: Dict[str, Any]) -> None:
 
 
 def run(candidate: str, baseline: str, cfg: HarnessConfig, *,
-        holdout: bool = False) -> Dict[str, Any]:
+        holdout: bool = False, panel: str = "default") -> Dict[str, Any]:
     cand_det, base_det = load_detector(candidate), load_detector(baseline)
     seeds = panel_seeds(cfg, holdout)
     panels = {
-        "recovery": build_panel(RECOVERY_CELLS, seeds),
+        "recovery": build_panel(PANELS[panel], seeds),
         "single": build_panel(SINGLE_COALITION_CELLS, seeds),
         "null": build_panel(NULL_CELLS, seeds),
     }
@@ -539,6 +568,7 @@ def run(candidate: str, baseline: str, cfg: HarnessConfig, *,
         "seeds": [seeds[0], seeds[-1]],
         "config": asdict(cfg),
         "metric_version": METRIC_VERSION,
+        "panel": panel,
         "candidate_seconds": round(t_cand, 2),
     })
     return result
@@ -547,6 +577,8 @@ def run(candidate: str, baseline: str, cfg: HarnessConfig, *,
 def format_report(r: Dict[str, Any], holdout_looks: int) -> str:
     c, b = r["candidate"], r["baseline"]
     panel = "HOLDOUT" if r["holdout"] else "dev"
+    if r.get("panel", "default") != "default":
+        panel = f"{r['panel']} {panel}"
     lines = [
         f"coalition recovery harness — {panel} panel, seeds {r['seeds'][0]}..{r['seeds'][1]}",
         f"candidate: {r['candidate_spec']}   baseline: {r['baseline_spec']}",
@@ -579,6 +611,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="detector spec to beat (default: graph_structural_temporal)")
     ap.add_argument("--holdout", action="store_true",
                     help="score the holdout panel instead of dev (recorded in ledger)")
+    ap.add_argument("--panel", choices=sorted(PANELS), default="default",
+                    help="recovery cells to score: the pre-registered default, or the "
+                         "hardened cells (recorded in the ledger; not comparable)")
     ap.add_argument("--dev-seeds", type=int, default=HarnessConfig.dev_seeds)
     ap.add_argument("--holdout-seeds", type=int, default=HarnessConfig.holdout_seeds)
     ap.add_argument("--min-improvement", type=float, default=HarnessConfig.min_improvement)
@@ -595,7 +630,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                         min_improvement=args.min_improvement)
     try:
         panel_seeds(cfg, args.holdout)
-        result = run(args.candidate, args.baseline, cfg, holdout=args.holdout)
+        result = run(args.candidate, args.baseline, cfg, holdout=args.holdout,
+                     panel=args.panel)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
