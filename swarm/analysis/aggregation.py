@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from swarm.env.stats import gini_or_none
 from swarm.models.interaction import SoftInteraction
 
 
@@ -65,7 +66,8 @@ class EpochSnapshot:
     total_welfare: float = 0.0
     avg_payoff: float = 0.0
     payoff_std: float = 0.0
-    gini_coefficient: float = 0.0
+    # None when any payoff is negative (Gini undefined); payoff_std still applies.
+    gini_coefficient: Optional[float] = 0.0
 
     # Activity metrics
     total_posts: int = 0
@@ -213,6 +215,66 @@ class MetricsAggregator:
         self._current_epoch_interactions.clear()
         self._agent_epoch_data.clear()
 
+    def attach(
+        self,
+        orchestrator: Any,
+        simulation_id: str,
+        keep_interactions: bool = False,
+    ) -> None:
+        """Record everything *orchestrator* does. Call before its ``run()``.
+
+        Args:
+            orchestrator: Orchestrator to observe through its callbacks
+            simulation_id: Identifier stored in the history
+            keep_interactions: Also store every interaction in the history,
+                for event export; memory grows with run length
+        """
+        config = orchestrator.config
+        self.start_simulation(
+            simulation_id=simulation_id,
+            n_epochs=config.n_epochs,
+            steps_per_epoch=config.steps_per_epoch,
+            n_agents=len(orchestrator.get_all_agents()),
+            seed=config.seed,
+        )
+
+        def on_interaction(
+            interaction: SoftInteraction,
+            initiator_payoff: float,
+            counterparty_payoff: float,
+        ) -> None:
+            # Tag with epoch/step for viz event export
+            interaction.metadata["epoch"] = orchestrator.state.current_epoch
+            interaction.metadata["step"] = orchestrator.state.current_step
+            self.record_interaction(interaction)
+            self.record_payoff(interaction.initiator, initiator_payoff)
+            self.record_payoff(interaction.counterparty, counterparty_payoff)
+            if keep_interactions:
+                self._history.interactions.append(interaction)
+
+        def on_epoch_end(epoch_metrics: Any) -> None:
+            memory_snapshot = None
+            memory_handler = getattr(orchestrator, "_memory_handler", None)
+            memory_epochs = getattr(memory_handler, "epoch_snapshots", None) or []
+            if epoch_metrics.epoch < len(memory_epochs):
+                memory_snapshot = {
+                    "followup_side_write_fraction": memory_epochs[
+                        epoch_metrics.epoch
+                    ].get("followup_side_write_fraction", 0.0)
+                }
+            self.finalize_epoch(
+                epoch=epoch_metrics.epoch,
+                agent_states=orchestrator.state.agents,
+                frozen_agents=orchestrator.state.frozen_agents,
+                quarantined_agents=getattr(
+                    orchestrator.state, "quarantined_agents", set()
+                ),
+                memory_snapshot=memory_snapshot,
+            )
+
+        orchestrator.on_interaction_complete(on_interaction)
+        orchestrator.on_epoch_end(on_epoch_end)
+
     def record_interaction(self, interaction: SoftInteraction) -> None:
         """Record an interaction for the current epoch."""
         self._current_epoch_interactions.append(interaction)
@@ -335,7 +397,6 @@ class MetricsAggregator:
         total_welfare = sum(all_payoffs)
         avg_payoff = float(np.mean(all_payoffs)) if all_payoffs else 0.0
         payoff_std = float(np.std(all_payoffs)) if len(all_payoffs) > 1 else 0.0
-        gini = self._compute_gini(all_payoffs) if all_payoffs else 0.0
 
         # Compute agent metrics
         n_agents = len(agent_states)
@@ -364,7 +425,7 @@ class MetricsAggregator:
             total_welfare=total_welfare,
             avg_payoff=avg_payoff,
             payoff_std=payoff_std,
-            gini_coefficient=gini,
+            gini_coefficient=gini_or_none(all_payoffs),
             total_posts=posts_count,
             total_votes=votes_count,
             total_tasks_completed=tasks_completed,
@@ -454,21 +515,6 @@ class MetricsAggregator:
     def get_history(self) -> SimulationHistory:
         """Get the current simulation history."""
         return self._history
-
-    def _compute_gini(self, values: List[float]) -> float:
-        """Compute Gini coefficient for inequality measurement."""
-        if not values or len(values) < 2:
-            return 0.0
-
-        values = sorted(values)
-        n = len(values)
-        cumulative = np.cumsum(values)
-        return (
-            (n + 1 - 2 * np.sum(cumulative) / cumulative[-1]) / n
-            if cumulative[-1] != 0
-            else 0.0
-        )
-
 
 def compute_rolling_average(
     points: List[TimeSeriesPoint],

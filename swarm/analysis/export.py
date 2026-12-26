@@ -502,6 +502,11 @@ def generate_summary_report(
     if history.epoch_snapshots:
         final = history.epoch_snapshots[-1]
         first = history.epoch_snapshots[0]
+        final_gini = (
+            "undefined (negative payoffs)"
+            if final.gini_coefficient is None
+            else f"{final.gini_coefficient:.4f}"
+        )
 
         lines.extend(
             [
@@ -510,7 +515,8 @@ def generate_summary_report(
                 f"  Quality Gap: {final.quality_gap:.4f}",
                 f"  Total Welfare: {final.total_welfare:.2f}",
                 f"  Avg Payoff: {final.avg_payoff:.2f}",
-                f"  Gini Coefficient: {final.gini_coefficient:.4f}",
+                f"  Payoff Std: {final.payoff_std:.4f}",
+                f"  Gini Coefficient: {final_gini}",
                 f"  Ecosystem Threat Level: {final.ecosystem_threat_level:.4f}",
                 f"  Collusion Risk: {final.ecosystem_collusion_risk:.4f}",
                 "",

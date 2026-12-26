@@ -1,6 +1,6 @@
 """Metrics for Tierra-inspired artificial life scenarios.
 
-Functions for genome diversity, resource inequality, parasitism/cooperation
+Functions for genome diversity, parasitism/cooperation
 fractions, and distance-based speciation.
 """
 
@@ -30,24 +30,6 @@ def genome_diversity(genomes: List[Dict[str, float]]) -> float:
             total += math.sqrt(dist_sq)
             pairs += 1
     return total / pairs if pairs > 0 else 0.0
-
-
-def resource_gini(resources: List[float]) -> float:
-    """Gini coefficient for resource distribution.  0 = perfect equality."""
-    n = len(resources)
-    if n == 0:
-        return 0.0
-    sorted_r = sorted(resources)
-    total = sum(sorted_r)
-    if total == 0:
-        return 0.0
-    cumulative = 0.0
-    gini_sum = 0.0
-    for _i, r in enumerate(sorted_r):
-        cumulative += r
-        gini_sum += cumulative
-    # Gini = 1 - 2*B  where B = sum of cumulative / (n * total)
-    return 1.0 - 2.0 * gini_sum / (n * total) + 1.0 / n
 
 
 def parasitism_fraction(genomes: List[Dict[str, float]], threshold: float = 0.5) -> float:

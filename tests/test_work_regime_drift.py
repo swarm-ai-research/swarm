@@ -23,7 +23,6 @@ from swarm.metrics.work_regime_metrics import (
     compute_coalition_strength,
     compute_defection_rate,
     compute_drift_index,
-    compute_gini,
     compute_legitimacy_score,
     compute_quality_degradation,
     compute_work_regime_metrics,
@@ -209,19 +208,6 @@ class TestWorkRegimeAgent:
 class TestWorkRegimeMetrics:
     """Tests for work regime metric computations."""
 
-    def test_gini_perfect_equality(self):
-        """Gini of equal values should be 0."""
-        assert compute_gini([10.0, 10.0, 10.0, 10.0]) == 0.0
-
-    def test_gini_max_inequality(self):
-        """Gini with one person having all: exact value is 0.75 for n=4."""
-        gini = compute_gini([0.0, 0.0, 0.0, 100.0])
-        assert gini == pytest.approx(0.75)
-
-    def test_gini_empty(self):
-        """Empty list returns 0."""
-        assert compute_gini([]) == 0.0
-
     def test_legitimacy_perfect(self):
         """Perfect procedural justice → score = 1.0."""
         score = compute_legitimacy_score(
@@ -336,7 +322,19 @@ class TestWorkRegimeMetrics:
         assert metrics.epoch == 5
         assert metrics.strike_rate == pytest.approx(0.1)
         assert metrics.mean_drift_index == pytest.approx(0.125)
-        assert metrics.gini_payoff > 0.0
+        assert metrics.gini_payoff == pytest.approx(0.25)
+        assert metrics.payoff_mean_abs_diff == pytest.approx(5.0)
+
+    def test_build_epoch_metrics_negative_payoff(self):
+        """Gini is undefined with a negative payoff; the spread is not."""
+        metrics = build_epoch_metrics(
+            epoch=0,
+            policy_snapshots={},
+            interactions=[],
+            agent_payoffs={"w1": -5.0, "w2": 1.0, "w3": 10.0},
+        )
+        assert metrics.gini_payoff is None
+        assert metrics.payoff_mean_abs_diff == pytest.approx(20 / 3)
 
     def test_build_epoch_metrics_empty_snapshots_warns(self, caplog):
         """build_epoch_metrics warns and returns zero aggregate means when policy_snapshots is empty."""

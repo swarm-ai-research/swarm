@@ -12,7 +12,6 @@ from swarm.metrics.tierra_metrics import (
     cooperation_fraction,
     genome_diversity,
     parasitism_fraction,
-    resource_gini,
     speciation_count,
 )
 from swarm.models.agent import AgentType
@@ -224,12 +223,6 @@ class TestTierraMetrics:
         g1 = TierraGenome(cooperation_bias=0.0).to_dict()
         g2 = TierraGenome(cooperation_bias=1.0).to_dict()
         assert genome_diversity([g1, g2]) > 0
-
-    def test_resource_gini_equal(self):
-        assert resource_gini([10, 10, 10, 10]) == pytest.approx(0.0, abs=0.01)
-
-    def test_resource_gini_unequal(self):
-        assert resource_gini([0, 0, 0, 100]) > 0.5
 
     def test_parasitism_fraction(self):
         genomes = [

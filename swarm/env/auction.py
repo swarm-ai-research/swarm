@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from swarm.env.stats import gini
+from swarm.env.stats import gini_or_none
 
 
 @dataclass
@@ -353,10 +353,11 @@ class DworkinAuction:
 
     def compute_gini_coefficient(
         self, allocations: Dict[str, AuctionAllocation]
-    ) -> float:
+    ) -> Optional[float]:
         """
         Compute Gini coefficient of allocation utilities.
 
-        0 = perfect equality, 1 = maximum inequality.
+        0 = perfect equality, 1 = maximum inequality. None if any utility is
+        negative, which happens when a bidder values a resource negatively.
         """
-        return gini(a.utility for a in allocations.values())
+        return gini_or_none(a.utility for a in allocations.values())

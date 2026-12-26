@@ -42,7 +42,6 @@ from swarm.domains.gather_trade_build.env import GTBAction, GTBEnvironment
 from swarm.domains.gather_trade_build.metrics import (
     compute_atkinson,
     compute_bunching_intensity,
-    compute_gini,
     compute_gtb_metrics,
 )
 from swarm.domains.gather_trade_build.planner import PlannerAgent
@@ -431,16 +430,6 @@ class TestGTBEnvironment:
 
 class TestMetrics:
     """Tests for GTB metrics computation."""
-
-    def test_gini_equal(self):
-        assert compute_gini([10.0, 10.0, 10.0, 10.0]) == pytest.approx(0.0, abs=0.05)
-
-    def test_gini_unequal(self):
-        gini = compute_gini([0.0, 0.0, 0.0, 100.0])
-        assert gini > 0.5
-
-    def test_gini_empty(self):
-        assert compute_gini([]) == 0.0
 
     def test_atkinson_equal(self):
         assert compute_atkinson([10.0, 10.0, 10.0]) == pytest.approx(0.0, abs=0.01)

@@ -1,10 +1,10 @@
 import type { EpochSnapshot } from "@/data/types";
-import { lerp, smootherstep } from "@/utils/math";
+import { lerp, lerpNullable, smootherstep } from "@/utils/math";
 
 export interface EnvironmentState {
   threatLevel: number;
   toxicity: number;
-  giniCoefficient: number;
+  giniCoefficient: number | null;
   collusionRisk: number;
   incoherence: number;
   contagionDepth: number;
@@ -31,7 +31,7 @@ export function interpolateEnvironment(
   return {
     threatLevel: lerp(a.ecosystem_threat_level ?? 0, b.ecosystem_threat_level ?? 0, st),
     toxicity: lerp(a.toxicity_rate, b.toxicity_rate, st),
-    giniCoefficient: lerp(a.gini_coefficient, b.gini_coefficient, st),
+    giniCoefficient: lerpNullable(a.gini_coefficient, b.gini_coefficient, st),
     collusionRisk: lerp(a.ecosystem_collusion_risk ?? 0, b.ecosystem_collusion_risk ?? 0, st),
     incoherence: lerp(a.incoherence_index ?? 0, b.incoherence_index ?? 0, st),
     contagionDepth: lerp(a.contagion_depth ?? 0, b.contagion_depth ?? 0, st),

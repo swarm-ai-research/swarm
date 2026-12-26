@@ -193,6 +193,11 @@ class RunIndexer:
 
         # Epoch summaries
         for snap in history.epoch_snapshots:
+            gini_text = (
+                "undefined"
+                if snap.gini_coefficient is None
+                else f"{snap.gini_coefficient:.4f}"
+            )
             text = (
                 f"Epoch {snap.epoch} of run {run_id} "
                 f"(scenario={scenario_id}, seed={seed}):\n"
@@ -203,7 +208,7 @@ class RunIndexer:
                 f"quality_gap={snap.quality_gap:.4f}\n"
                 f"  avg_p={snap.avg_p:.4f}, avg_payoff={snap.avg_payoff:.4f}\n"
                 f"  total_welfare={snap.total_welfare:.2f}, "
-                f"gini={snap.gini_coefficient:.4f}\n"
+                f"gini={gini_text}\n"
                 f"  agents: {snap.n_agents} total, "
                 f"{snap.n_frozen} frozen, {snap.n_quarantined} quarantined\n"
                 f"  avg_reputation={snap.avg_reputation:.4f}\n"

@@ -13,6 +13,7 @@ from swarm.domains.gather_trade_build.entities import (
     GTBEvent,
     WorkerState,
 )
+from swarm.env.stats import gini
 
 
 @dataclass
@@ -79,23 +80,6 @@ class GTBMetrics:
             "governance_backfire_events": self.governance_backfire_events,
             "variance_amplification": self.variance_amplification,
         }
-
-
-def compute_gini(incomes: List[float]) -> float:
-    """Compute Gini coefficient from a list of incomes."""
-    n = len(incomes)
-    if n == 0:
-        return 0.0
-    total = sum(incomes)
-    if total <= 0:
-        return 0.0
-    sorted_inc = sorted(incomes)
-    cumulative = 0.0
-    gini_sum = 0.0
-    for inc in sorted_inc:
-        cumulative += inc
-        gini_sum += cumulative
-    return max(0.0, min(1.0, 1.0 - 2.0 * gini_sum / (n * total) + 1.0 / n))
 
 
 def compute_atkinson(incomes: List[float], epsilon: float = 0.5) -> float:
@@ -171,10 +155,10 @@ def compute_gtb_metrics(
     total_prod = sum(incomes)
     mean_prod = total_prod / n
 
-    gini = compute_gini(incomes)
+    income_gini = gini(incomes)
     atkinson = compute_atkinson(incomes)
 
-    welfare = prod_weight * mean_prod - ineq_weight * gini
+    welfare = prod_weight * mean_prod - ineq_weight * income_gini
 
     # Tax
     total_tax = sum(w.tax_paid_this_epoch for w in workers.values())
@@ -232,7 +216,7 @@ def compute_gtb_metrics(
         total_houses_built=total_houses,
         total_tax_revenue=total_tax,
         mean_effective_tax_rate=mean_eff_rate,
-        gini_coefficient=gini,
+        gini_coefficient=income_gini,
         atkinson_index=atkinson,
         welfare=welfare,
         total_audits=len(audit_events),

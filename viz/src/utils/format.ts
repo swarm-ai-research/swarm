@@ -14,3 +14,8 @@ export function formatCompact(n: number): string {
   if (Math.abs(n) >= 1_000) return (n / 1_000).toFixed(1) + "K";
   return n.toFixed(1);
 }
+
+/** Format a metric that may be undefined (null), e.g. Gini with negative payoffs. */
+export function formatNullable(n: number | null, decimals = 2): string {
+  return n === null ? "n/a" : formatNumber(n, decimals);
+}

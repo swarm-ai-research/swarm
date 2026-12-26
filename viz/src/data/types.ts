@@ -42,7 +42,7 @@ export interface EpochSnapshot {
   total_welfare: number;
   avg_payoff: number;
   payoff_std: number;
-  gini_coefficient: number;
+  gini_coefficient: number | null; // null when a payoff is negative (Gini undefined)
   total_posts: number;
   total_votes: number;
   total_tasks_completed: number;

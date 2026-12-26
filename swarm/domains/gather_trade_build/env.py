@@ -19,8 +19,8 @@ from swarm.domains.gather_trade_build.entities import (
     ResourceType,
     WorkerState,
 )
-from swarm.domains.gather_trade_build.metrics import compute_gini
 from swarm.domains.gather_trade_build.tax_schedule import TaxSchedule
+from swarm.env.stats import gini
 
 logger = logging.getLogger(__name__)
 
@@ -929,13 +929,10 @@ class GTBEnvironment:
         total_tax = sum(w.tax_paid_this_epoch for w in self._workers.values())
         total_houses = sum(w.houses_built for w in self._workers.values())
 
-        # Gini coefficient
-        gini = compute_gini(incomes)
-
         return {
             "total_income": total_income,
             "mean_income": mean_income,
-            "gini": gini,
+            "gini": gini(incomes),
             "total_tax_revenue": total_tax,
             "total_houses": total_houses,
             "mean_coin": sum(coins) / n,

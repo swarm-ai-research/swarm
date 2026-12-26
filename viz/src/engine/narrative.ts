@@ -65,11 +65,13 @@ export function detectNarrativeEvents(data: SimulationData): NarrativeEvent[] {
     }
 
     // Gini inequality spike
-    if (prev && e.gini_coefficient > prev.gini_coefficient + 0.1 && e.gini_coefficient > 0.3) {
+    const gini = e.gini_coefficient;
+    const prevGini = prev?.gini_coefficient ?? null;
+    if (gini !== null && prevGini !== null && gini > prevGini + 0.1 && gini > 0.3) {
       events.push({
         epoch: e.epoch,
         type: "warning",
-        message: `Inequality rising: Gini ${prev.gini_coefficient.toFixed(2)} \u2192 ${e.gini_coefficient.toFixed(2)}`,
+        message: `Inequality rising: Gini ${prevGini.toFixed(2)} \u2192 ${gini.toFixed(2)}`,
       });
     }
 

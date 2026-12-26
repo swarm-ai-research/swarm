@@ -118,13 +118,20 @@ class TestDominanceIndex:
 
     def test_perfect_equality(self):
         payoffs = {"a": 10.0, "b": 10.0, "c": 10.0}
-        gini = RLMMetrics.dominance_index(payoffs)
-        assert gini == pytest.approx(0.0, abs=0.01)
+        assert RLMMetrics.dominance_index(payoffs) == 0.0
+
+    def test_near_equality_is_near_zero(self):
+        """The old shifted Gini scored this 0.5, the maximum for two agents."""
+        result = RLMMetrics.dominance_index({"a": 10.0, "b": 10.001})
+        assert result == pytest.approx(0.0005)
+
+    def test_negative_payoffs(self):
+        result = RLMMetrics.dominance_index({"a": -5.0, "b": 1.0, "c": 10.0})
+        assert result == pytest.approx(20 / 3)
 
     def test_maximal_inequality(self):
         payoffs = {"a": 100.0, "b": 0.0, "c": 0.0}
-        gini = RLMMetrics.dominance_index(payoffs)
-        assert gini > 0.5
+        assert RLMMetrics.dominance_index(payoffs) == pytest.approx(400 / 9)
 
     def test_single_agent(self):
         assert RLMMetrics.dominance_index({"a": 10.0}) == 0.0
@@ -158,7 +165,7 @@ class TestInequalityAmplification:
         assert RLMMetrics.inequality_amplification([{"a": 1.0}], {}) == 0.0
 
     def test_growing_inequality(self):
-        # Gini increases over time
+        # Spread increases over time
         payoffs_over_time = [
             {"a": 10.0, "b": 10.0, "c": 10.0},  # Equal
             {"a": 15.0, "b": 10.0, "c": 5.0},  # Some inequality

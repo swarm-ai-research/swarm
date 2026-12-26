@@ -2,7 +2,7 @@
 
 import React, { useMemo } from "react";
 import { useSimulation } from "@/state/use-simulation";
-import { formatNumber, formatPercent } from "@/utils/format";
+import { formatNullable, formatNumber, formatPercent } from "@/utils/format";
 import { pToHealthColor } from "@/utils/color";
 
 export function MetricsOverlay() {
@@ -53,8 +53,8 @@ export function MetricsOverlay() {
         />
         <MetricRow
           label="Gini"
-          value={formatNumber(e.gini_coefficient, 3)}
-          color={e.gini_coefficient > 0.4 ? "#EB5757" : "#F2994A"}
+          value={formatNullable(e.gini_coefficient, 3)}
+          color={e.gini_coefficient !== null && e.gini_coefficient > 0.4 ? "#EB5757" : "#F2994A"}
           sparkline={sparklineData.gini}
         />
         <MetricRow
@@ -129,7 +129,7 @@ function MetricRow({
   label: string;
   value: string;
   color?: string;
-  sparkline?: number[];
+  sparkline?: (number | null)[];
 }) {
   return (
     <div>
@@ -146,14 +146,18 @@ function MetricRow({
   );
 }
 
-function Sparkline({ data, color }: { data: number[]; color: string }) {
+function Sparkline({ data, color }: { data: (number | null)[]; color: string }) {
   const width = 200;
   const height = 16;
-  const min = Math.min(...data);
-  const max = Math.max(...data);
+  // Undefined values are skipped, not drawn as zero.
+  const defined = data.filter((v): v is number => v !== null);
+  if (defined.length < 2) return null;
+  const min = Math.min(...defined);
+  const max = Math.max(...defined);
   const range = max - min || 1;
 
-  const points = data.map((v, i) => {
+  const points = data.flatMap((v, i) => {
+    if (v === null) return [];
     const x = (i / (data.length - 1)) * width;
     const y = height - ((v - min) / range) * (height - 2) - 1;
     return `${x},${y}`;

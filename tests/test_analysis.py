@@ -409,37 +409,6 @@ class TestMetricsAggregator:
 
 
 # ---------------------------------------------------------------------------
-# Tests for Gini coefficient
-# ---------------------------------------------------------------------------
-
-
-class TestGini:
-    def test_equal_values_give_zero(self):
-        agg = MetricsAggregator()
-        result = agg._compute_gini([10.0, 10.0, 10.0, 10.0])
-        assert result == pytest.approx(0.0)
-
-    def test_unequal_values_give_positive(self):
-        agg = MetricsAggregator()
-        result = agg._compute_gini([0.0, 0.0, 0.0, 100.0])
-        assert result > 0.0
-
-    def test_empty_returns_zero(self):
-        agg = MetricsAggregator()
-        assert agg._compute_gini([]) == 0.0
-
-    def test_single_value_returns_zero(self):
-        agg = MetricsAggregator()
-        assert agg._compute_gini([42.0]) == 0.0
-
-    def test_two_different_values(self):
-        agg = MetricsAggregator()
-        result = agg._compute_gini([0.0, 100.0])
-        assert result > 0.0
-        assert result <= 1.0
-
-
-# ---------------------------------------------------------------------------
 # Tests for compute_rolling_average
 # ---------------------------------------------------------------------------
 

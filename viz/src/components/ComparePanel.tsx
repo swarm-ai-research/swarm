@@ -111,15 +111,17 @@ export function ComparePanel({ onSelect }: Props) {
   );
 }
 
-function CompareRow({ label, a, b, format, lower }: { label: string; a: number; b: number; format: (v: number) => string; lower?: boolean }) {
-  const aWins = lower ? a < b : a > b;
-  const bWins = lower ? b < a : b > a;
+function CompareRow({ label, a, b, format, lower }: { label: string; a: number | null; b: number | null; format: (v: number) => string; lower?: boolean }) {
+  // No winner when either side is undefined.
+  const comparable = a !== null && b !== null;
+  const aWins = comparable && (lower ? a < b : a > b);
+  const bWins = comparable && (lower ? b < a : b > a);
   return (
     <div className="flex items-center text-xs">
       <span className="text-muted w-16 shrink-0">{label}</span>
-      <span className={`font-mono w-16 text-right ${aWins ? "text-accent font-bold" : "text-muted"}`}>{format(a)}</span>
+      <span className={`font-mono w-16 text-right ${aWins ? "text-accent font-bold" : "text-muted"}`}>{a === null ? "n/a" : format(a)}</span>
       <span className="text-muted mx-2">vs</span>
-      <span className={`font-mono w-16 ${bWins ? "text-secondary font-bold" : "text-muted"}`}>{format(b)}</span>
+      <span className={`font-mono w-16 ${bWins ? "text-secondary font-bold" : "text-muted"}`}>{b === null ? "n/a" : format(b)}</span>
     </div>
   );
 }

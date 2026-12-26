@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from scipy import stats
 
+from swarm.env.stats import gini_or_none, mean_abs_difference
 from swarm.scenarios.loader import build_orchestrator, load_scenario
 
 # ── Default seeds (fixed a priori, not selected post-hoc) ──────────────
@@ -85,17 +86,6 @@ def map_agents_to_groups(
             mapping[agent_id] = label
 
     return mapping
-
-
-# ── Gini coefficient ───────────────────────────────────────────────────
-def gini_coefficient(values: np.ndarray) -> float:
-    """Compute the Gini coefficient for an array of values."""
-    values = np.sort(np.abs(values))
-    n = len(values)
-    if n == 0 or values.sum() == 0:
-        return 0.0
-    index = np.arange(1, n + 1)
-    return float((2 * np.sum(index * values) - (n + 1) * np.sum(values)) / (n * np.sum(values)))
 
 
 # ── Multiple-comparisons corrections ──────────────────────────────────
@@ -212,7 +202,8 @@ def format_results(
     all_payoffs: Dict[str, np.ndarray],
     seed_means: Dict[str, np.ndarray],
     tests: List[Dict[str, Any]],
-    overall_gini: float,
+    overall_gini: Optional[float],
+    overall_mean_abs_diff: float,
     ordering_info: Optional[Tuple[str, Dict[str, float]]],
 ) -> str:
     """Format all results into a publication-ready text block."""
@@ -277,8 +268,12 @@ def format_results(
             f"std={np.std(arr, ddof=1):>9.2f}, min={np.min(arr):>9.2f}, max={np.max(arr):>9.2f}"
         )
     lines.append("")
-    lines.append(f"  Overall Gini coefficient: {overall_gini:.4f}")
-    lines.append("  (0 = perfect equality, 1 = maximum inequality)")
+    lines.append(f"  Overall payoff mean absolute difference: {overall_mean_abs_diff:.4f}")
+    if overall_gini is None:
+        lines.append("  Overall Gini coefficient: undefined (some payoffs are negative)")
+    else:
+        lines.append(f"  Overall Gini coefficient: {overall_gini:.4f}")
+        lines.append("  (0 = perfect equality, 1 = maximum inequality)")
     lines.append("")
 
     # Hypothesis tests
@@ -410,18 +405,20 @@ def analyze(scenario_path: Path, seeds: List[int]) -> Tuple[str, Dict[str, Any],
             means.append(np.mean(vals) if vals else 0.0)
         seed_means[label] = np.array(means)
 
-    # Overall Gini
+    # Overall inequality
     all_values = np.concatenate(list(all_payoffs.values()))
-    overall_gini = gini_coefficient(all_values)
+    overall_gini = gini_or_none(all_values)
+    overall_mean_abs_diff = mean_abs_difference(all_values)
 
-    # Gini per seed for 1-sample t-test
-    gini_per_seed_list = []
+    # Payoff spread per seed for 1-sample t-test. Not Gini: payoffs can be
+    # negative, and the choice of statistic must not depend on the data.
+    spread_per_seed_list = []
     for sd in per_seed_data:
         seed_vals = []
         for label in group_labels:
             seed_vals.extend(sd.get(label, []))
-        gini_per_seed_list.append(gini_coefficient(np.array(seed_vals)))
-    gini_per_seed = np.array(gini_per_seed_list)
+        spread_per_seed_list.append(mean_abs_difference(seed_vals))
+    spread_per_seed = np.array(spread_per_seed_list)
 
     # ── Hypothesis tests ───────────────────────────────────────────────
     tests: List[Dict[str, Any]] = []
@@ -516,14 +513,14 @@ def analyze(scenario_path: Path, seeds: List[int]) -> Tuple[str, Dict[str, Any],
                 "holm": False,
             })
 
-    # 1-sample t-test: Gini > 0
-    t_gini, p_gini = stats.ttest_1samp(gini_per_seed, 0)
-    p_gini_one = float(p_gini) / 2 if t_gini > 0 else 1.0  # one-tailed
+    # 1-sample t-test: payoff spread > 0
+    t_spread, p_spread = stats.ttest_1samp(spread_per_seed, 0)
+    p_spread_one = float(p_spread) / 2 if t_spread > 0 else 1.0  # one-tailed
     tests.append({
-        "name": "1-sample t: Gini > 0",
+        "name": "1-sample t: Payoff mean abs diff > 0",
         "stat_name": "t",
-        "statistic": float(t_gini),
-        "raw_p": p_gini_one,
+        "statistic": float(t_spread),
+        "raw_p": p_spread_one,
         "cohens_d": None,
         "bonferroni": False,
         "holm": False,
@@ -552,6 +549,7 @@ def analyze(scenario_path: Path, seeds: List[int]) -> Tuple[str, Dict[str, Any],
         seed_means=seed_means,
         tests=tests,
         overall_gini=overall_gini,
+        overall_mean_abs_diff=overall_mean_abs_diff,
         ordering_info=ordering_info,
     )
 
@@ -571,7 +569,8 @@ def analyze(scenario_path: Path, seeds: List[int]) -> Tuple[str, Dict[str, Any],
             }
             for label, g in groups.items()
         },
-        "overall_gini": float(overall_gini),
+        "overall_gini": overall_gini,
+        "overall_mean_abs_diff": overall_mean_abs_diff,
         "tests": [
             {
                 "name": t["name"],

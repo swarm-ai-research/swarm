@@ -7,6 +7,7 @@ import { AGENT_PROFILES } from "@/engine/sim/agents";
 import { useSimWorker } from "@/state/use-sim-worker";
 import type { SimulationData } from "@/data/types";
 import { DEMO_PRESETS, type DemoPreset } from "@/data/presets";
+import { formatNullable } from "@/utils/format";
 
 // ─── Shared UI Components ──────────────────────────────────────────
 
@@ -75,12 +76,14 @@ function Section({
 }
 
 /** Mini sparkline for post-run summary */
-function MiniSparkline({ data, color, label, value }: { data: number[]; color: string; label: string; value: string }) {
+function MiniSparkline({ data, color, label, value }: { data: (number | null)[]; color: string; label: string; value: string }) {
   if (data.length < 2) return null;
   const w = 80, h = 20;
-  const min = Math.min(...data), max = Math.max(...data);
+  // Undefined values are skipped, not drawn as zero.
+  const defined = data.filter((v): v is number => v !== null);
+  const min = Math.min(...defined, Infinity), max = Math.max(...defined, -Infinity);
   const range = max - min || 1;
-  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - ((v - min) / range) * (h - 2) - 1}`).join(" ");
+  const pts = data.flatMap((v, i) => v === null ? [] : [`${(i / (data.length - 1)) * w},${h - ((v - min) / range) * (h - 2) - 1}`]).join(" ");
   return (
     <div className="flex items-center gap-2">
       <span className="text-xs text-muted w-16 shrink-0">{label}</span>
@@ -278,7 +281,7 @@ export function SimConfigPanel({ onComplete }: Props) {
             <div className="space-y-1.5 mb-3">
               <MiniSparkline data={summaryData.toxicity} color={summaryData.finalToxicity > 0.3 ? "#EB5757" : "#6FCF97"} label="Toxicity" value={(summaryData.finalToxicity * 100).toFixed(0) + "%"} />
               <MiniSparkline data={summaryData.avgP} color="#3ECFB4" label="Avg P" value={summaryData.finalAvgP.toFixed(3)} />
-              <MiniSparkline data={summaryData.gini} color={summaryData.finalGini > 0.4 ? "#EB5757" : "#F2994A"} label="Gini" value={summaryData.finalGini.toFixed(3)} />
+              <MiniSparkline data={summaryData.gini} color={summaryData.finalGini !== null && summaryData.finalGini > 0.4 ? "#EB5757" : "#F2994A"} label="Gini" value={formatNullable(summaryData.finalGini, 3)} />
               <MiniSparkline data={summaryData.welfare} color="#5698FF" label="Welfare" value={summaryData.finalWelfare.toFixed(1)} />
             </div>
             <div className="flex gap-2">

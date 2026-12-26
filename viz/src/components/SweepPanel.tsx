@@ -54,7 +54,7 @@ export function SweepPanel() {
           paramValue: value,
           toxicity: last.toxicity_rate,
           avgP: last.avg_p,
-          gini: last.gini_coefficient,
+          gini: last.gini_coefficient ?? 0, // never null: the browser sim floors payoffs at 0
           welfare: last.total_welfare,
         });
       }

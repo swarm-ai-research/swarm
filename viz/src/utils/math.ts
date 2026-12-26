@@ -85,3 +85,9 @@ export function hashString(s: string): number {
   }
   return hash >>> 0;
 }
+
+/** Interpolate values that may be undefined (null); snaps instead of inventing a number. */
+export function lerpNullable(a: number | null, b: number | null, t: number): number | null {
+  if (a === null || b === null) return t < 0.5 ? a : b;
+  return lerp(a, b, t);
+}
