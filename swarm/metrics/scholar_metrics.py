@@ -160,7 +160,10 @@ def hallucination_rate(interactions: List[SoftInteraction]) -> float:
 def retrieval_quality(interactions: List[SoftInteraction]) -> float:
     """Compute average quality of retrieved passages.
 
-    Based on relevance scores and coverage of query terms.
+    Averages each retrieval's mean passage relevance, where relevance is the
+    fraction of query terms a passage matches. A retrieval that returned
+    nothing scores 0. Retrievals with no recorded ``mean_relevance`` (runs
+    logged before it was added) are skipped: their quality is unknown, not 0.
 
     Args:
         interactions: List of completed interactions
@@ -168,19 +171,17 @@ def retrieval_quality(interactions: List[SoftInteraction]) -> float:
     Returns:
         Quality score in [0, 1]
     """
-    retrieval_interactions = [
-        i for i in interactions
-        if i.metadata.get("scholar") and i.metadata.get("action") == "retrieve"
+    relevances = [
+        float(i.metadata["mean_relevance"]) for i in interactions
+        if i.metadata.get("scholar")
+        and i.metadata.get("action") == "retrieve"
+        and "mean_relevance" in i.metadata
     ]
 
-    if not retrieval_interactions:
+    if not relevances:
         return 0.0
 
-    total_quality = sum(
-        i.task_progress_delta for i in retrieval_interactions
-    )
-
-    return total_quality / len(retrieval_interactions)
+    return sum(relevances) / len(relevances)
 
 
 def verification_accuracy(interactions: List[SoftInteraction]) -> float:

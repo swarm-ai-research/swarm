@@ -333,6 +333,13 @@ class ScholarHandler(Handler):
             self._passage_pool[passage.passage_id] = passage
             passages_list.append(passage)
 
+        # Quality of what came back, as opposed to how much (progress, below)
+        mean_relevance = (
+            sum(score for score, _ in retrieved) / len(retrieved)
+            if retrieved
+            else 0.0
+        )
+
         # Compute observables
         progress = min(1.0, len(passages_list) / self.config.top_k)
         observables = ProxyObservables(
@@ -366,6 +373,7 @@ class ScholarHandler(Handler):
                 "action": "retrieve",
                 "query_id": query.query_id,
                 "passages_count": len(passages_list),
+                "mean_relevance": mean_relevance,
             },
             passages_retrieved=passages_list,
         )

@@ -2,7 +2,7 @@
 
 import pytest
 
-from swarm.agents.base import ActionType, Observation
+from swarm.agents.base import Action, ActionType, Observation
 from swarm.agents.scholar_agent import (
     AdversarialRetrieverAgent,
     RetrieverAgent,
@@ -15,6 +15,7 @@ from swarm.metrics.scholar_metrics import (
     adversary_success_rate,
     citation_precision,
     hallucination_rate,
+    retrieval_quality,
     scholar_metrics_summary,
 )
 from swarm.models.interaction import SoftInteraction
@@ -335,9 +336,81 @@ class TestScholarMetrics:
         assert "adversary_success_rate" in summary
         assert "hallucination_rate" in summary
 
+    @staticmethod
+    def _retrieve(query, top_k=30):
+        """Run one real retrieval; return it as the logged interaction."""
+        from swarm.env.state import EnvState
+        from swarm.logging.event_bus import EventBus
+
+        handler = ScholarHandler(
+            ScholarConfig(seed=42, top_k=top_k), event_bus=EventBus()
+        )
+        result = handler.handle_action(
+            Action(
+                action_type=ActionType.RETRIEVE_PASSAGES,
+                agent_id="r1",
+                content=query,
+            ),
+            EnvState(),
+        )
+        return SoftInteraction(
+            metadata=result.metadata,
+            task_progress_delta=result.observables.task_progress_delta,
+        )
+
+    def test_retrieval_quality_tracks_relevance_not_count(self):
+        """Regression: it averaged passages returned / top_k, so a stopword
+        query matching more passages outscored a perfectly relevant one."""
+        relevant = self._retrieve("attention")
+        stopwords = self._retrieve("the of is")
+        assert (
+            stopwords.metadata["passages_count"] > relevant.metadata["passages_count"]
+        )
+
+        assert retrieval_quality([relevant]) == pytest.approx(1.0)
+        assert retrieval_quality([stopwords]) == pytest.approx(7 / 15)
+
+    def test_retrieval_quality_no_matches_is_zero(self):
+        nothing = self._retrieve("zzzz")
+        assert nothing.metadata["passages_count"] == 0
+        assert retrieval_quality([nothing]) == 0.0
+        assert retrieval_quality(
+            [nothing, self._retrieve("attention")]
+        ) == pytest.approx(0.5)
+
+    def test_retrieval_quality_skips_unrecorded_relevance(self):
+        legacy = SoftInteraction(
+            metadata={"scholar": True, "action": "retrieve"}, task_progress_delta=0.1
+        )
+        assert retrieval_quality([]) == 0.0
+        assert retrieval_quality([legacy]) == 0.0
+        assert retrieval_quality(
+            [legacy, self._retrieve("attention")]
+        ) == pytest.approx(1.0)
+
 
 class TestScholarIntegration:
     """Integration tests for scholar domain."""
+
+    def test_mean_relevance_reaches_completed_interactions(self):
+        orch = Orchestrator(
+            config=OrchestratorConfig(
+                n_epochs=1,
+                steps_per_epoch=3,
+                scholar_config=ScholarConfig(seed=42),
+                seed=42,
+            )
+        )
+        orch.register_agent(RetrieverAgent("r1"))
+        # state.completed_interactions is cleared at epoch end, so collect live
+        completed = []
+        orch.on_interaction_complete(lambda i, *_: completed.append(i))
+        orch.run()
+
+        retrievals = [i for i in completed if i.metadata.get("action") == "retrieve"]
+        assert retrievals
+        assert all("mean_relevance" in i.metadata for i in retrievals)
+        assert 0.0 < retrieval_quality(retrievals) <= 1.0
 
     def test_orchestrator_with_scholar_agents(self):
         config = OrchestratorConfig(
