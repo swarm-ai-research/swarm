@@ -18,6 +18,7 @@ from swarm.governance.adaptive import (
     EvidenceAccumulator,
     ProposalStatus,
     ThresholdProposal,
+    relative_degradation,
 )
 from swarm.governance.config import GovernanceConfig
 from swarm.logging.event_bus import EventBus
@@ -341,23 +342,16 @@ class AdaptiveGovernanceController:
             return False
 
         tol = self._crystallizer._max_degradation_tolerance
-        for metric in ["toxicity_rate", "quality_gap"]:
+        for metric in ["toxicity_rate", "quality_gap", "total_welfare"]:
             before = proposal.metrics_before.get(metric, 0.0)
             during = proposal.metrics_during.get(metric, 0.0)
-            # For these metrics, lower is better
-            if before > 0:
-                degradation = (during - before) / max(abs(before), 1e-6)
-                if degradation > tol * 3:  # 3x tolerance = emergency revert
-                    return True
-
-        # Check welfare (higher is better)
-        welfare_before = proposal.metrics_before.get("total_welfare", 0.0)
-        welfare_during = proposal.metrics_during.get("total_welfare", 0.0)
-        if welfare_before > 0:
-            welfare_drop = (welfare_before - welfare_during) / max(
-                abs(welfare_before), 1e-6
-            )
-            if welfare_drop > tol * 3:
+            # Relative change needs a non-zero baseline. quality_gap is signed,
+            # and a negative one (adverse selection) can still get worse.
+            has_baseline = before != 0 if metric == "quality_gap" else before > 0
+            if not has_baseline:
+                continue
+            # 3x tolerance = emergency revert
+            if relative_degradation(metric, before, during) > tol * 3:
                 return True
 
         return False

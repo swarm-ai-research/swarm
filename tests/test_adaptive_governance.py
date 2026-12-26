@@ -225,6 +225,16 @@ class TestContemplationEvaluator:
 # =========================================================================
 
 
+# (before, during, is_improvement), including negative and sign-crossing gaps
+QUALITY_GAP_CHANGES = [
+    (0.1, 0.3, True),
+    (0.3, -0.3, False),
+    (-0.3, -0.1, True),
+    (-0.1, -0.3, False),
+    (-0.1, 0.1, True),
+]
+
+
 class TestCrystallizationGate:
     def _make_proposal(self, **kwargs) -> ThresholdProposal:
         defaults = {
@@ -237,7 +247,7 @@ class TestCrystallizationGate:
             "created_epoch": 0,
             "epochs_active": 0,
             "metrics_before": {"toxicity_rate": 0.5, "quality_gap": 0.1, "total_welfare": 10.0},
-            "metrics_during": {"toxicity_rate": 0.4, "quality_gap": 0.08, "total_welfare": 11.0},
+            "metrics_during": {"toxicity_rate": 0.4, "quality_gap": 0.12, "total_welfare": 11.0},
         }
         defaults.update(kwargs)
         return ThresholdProposal(**defaults)
@@ -267,7 +277,7 @@ class TestCrystallizationGate:
         proposal = self._make_proposal(
             epochs_active=5,
             metrics_before={"toxicity_rate": 0.3, "quality_gap": 0.1, "total_welfare": 10.0},
-            metrics_during={"toxicity_rate": 0.5, "quality_gap": 0.2, "total_welfare": 8.0},
+            metrics_during={"toxicity_rate": 0.5, "quality_gap": 0.05, "total_welfare": 8.0},
         )
         passed, results = gate.check_gates(proposal, acc)
         assert not passed
@@ -282,10 +292,23 @@ class TestCrystallizationGate:
         proposal = self._make_proposal(
             epochs_active=5,
             metrics_before={"toxicity_rate": 0.5, "quality_gap": 0.1, "total_welfare": 10.0},
-            metrics_during={"toxicity_rate": 0.3, "quality_gap": 0.08, "total_welfare": 12.0},
+            metrics_during={"toxicity_rate": 0.3, "quality_gap": 0.12, "total_welfare": 12.0},
         )
         passed, results = gate.check_gates(proposal, acc)
         assert results["alignment"]["passed"]
+
+    @pytest.mark.parametrize("before, during, passes", QUALITY_GAP_CHANGES)
+    def test_alignment_gate_quality_gap_direction(self, before, during, passes):
+        """A rising quality gap is an improvement (negative = adverse selection)."""
+        gate = CrystallizationGate(min_sustained_epochs=1, require_human_review=False)
+        proposal = self._make_proposal(
+            epochs_active=5,
+            metrics_before={"toxicity_rate": 0.2, "quality_gap": before, "total_welfare": 10.0},
+            metrics_during={"toxicity_rate": 0.2, "quality_gap": during, "total_welfare": 10.0},
+        )
+        passed, results = gate.check_gates(proposal, EvidenceAccumulator())
+        assert passed is passes
+        assert results["alignment"]["detail"]["quality_gap"]["improved"] is passes
 
     def test_human_review_blocks_unapproved(self):
         gate = CrystallizationGate(
@@ -413,6 +436,36 @@ class TestAdaptiveGovernanceController:
                 p["status"] == "reverted"
                 for p in controller.get_proposal_history()
             ) or not controller.get_proposal_history()
+
+    @pytest.mark.parametrize("before, during, improves", QUALITY_GAP_CHANGES)
+    def test_quality_gap_direction_drives_revert(self, before, during, improves):
+        """End to end: only a worsening quality gap reverts a live proposal."""
+        controller, config, _ = self._make_controller(
+            # Out of reach, so the outcome is revert or still active
+            adaptive_controller_crystallization_min_epochs=100,
+        )
+        epoch = 0
+        while not controller._active_proposals:
+            assert epoch < 30, "no proposal was applied"
+            controller.on_epoch_end(
+                FakeEpochMetrics(
+                    epoch=epoch, toxicity_rate=0.3 + 0.03 * epoch, quality_gap=before
+                )
+            )
+            epoch += 1
+        applied = list(controller._active_proposals)
+
+        # Toxicity and welfare hold at their baseline; only the gap moves
+        toxicity = applied[0].metrics_before["toxicity_rate"]
+        for offset in range(4):
+            controller.on_epoch_end(
+                FakeEpochMetrics(
+                    epoch=epoch + offset, toxicity_rate=toxicity, quality_gap=during
+                )
+            )
+
+        expected = ProposalStatus.ACTIVE if improves else ProposalStatus.REVERTED
+        assert {p.status for p in applied} == {expected}
 
     def test_max_active_proposals_respected(self):
         """Controller should not exceed max_active_proposals."""
