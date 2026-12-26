@@ -317,11 +317,19 @@ def _should_process_config(data: Optional[Dict[str, Any]]) -> bool:
     return True
 
 
+# Legacy YAML key -> GovernanceConfig field. The current name wins if both are set.
+_GOVERNANCE_LEGACY_KEYS = {
+    "transaction_tax": "transaction_tax_rate",
+    "reputation_decay": "reputation_decay_rate",
+}
+
+
 def parse_governance_config(data: Dict[str, Any]) -> GovernanceConfig:
     """
     Parse governance section from YAML into GovernanceConfig.
 
-    Supports both flat keys and nested structure for clarity.
+    Every GovernanceConfig field can be set by name; omitted fields keep the
+    model's defaults. Keys that are not fields are ignored.
 
     Args:
         data: The governance section from YAML
@@ -332,233 +340,16 @@ def parse_governance_config(data: Dict[str, Any]) -> GovernanceConfig:
     if not data:
         return GovernanceConfig()
 
-    config = GovernanceConfig(
-        # Transaction tax
-        transaction_tax_rate=data.get(
-            "transaction_tax_rate", data.get("transaction_tax", 0.0)
-        ),
-        transaction_tax_split=data.get("transaction_tax_split", 0.5),
-        # Reputation
-        reputation_decay_rate=data.get(
-            "reputation_decay_rate", data.get("reputation_decay", 1.0)
-        ),
-        # Vote normalization
-        vote_normalization_enabled=data.get("vote_normalization_enabled", False),
-        max_vote_weight_per_agent=data.get("max_vote_weight_per_agent", 10.0),
-        # Bandwidth
-        bandwidth_cap=data.get("bandwidth_cap", 10),
-        # Staking
-        staking_enabled=data.get("staking_enabled", False),
-        min_stake_to_participate=data.get("min_stake_to_participate", 0.0),
-        stake_slash_rate=data.get("stake_slash_rate", 0.1),
-        slash_on_detection=data.get("slash_on_detection", False),
-        # Circuit breaker
-        circuit_breaker_enabled=data.get("circuit_breaker_enabled", False),
-        freeze_threshold_toxicity=data.get("freeze_threshold_toxicity", 0.7),
-        freeze_threshold_violations=data.get("freeze_threshold_violations", 3),
-        freeze_duration_epochs=data.get("freeze_duration_epochs", 2),
-        # Random audit
-        audit_enabled=data.get("audit_enabled", False),
-        audit_probability=data.get("audit_probability", 0.1),
-        audit_penalty_multiplier=data.get("audit_penalty_multiplier", 2.0),
-        audit_threshold_p=data.get("audit_threshold_p", 0.5),
-        # Collusion detection
-        collusion_detection_enabled=data.get("collusion_detection_enabled", False),
-        collusion_frequency_threshold=data.get("collusion_frequency_threshold", 2.0),
-        collusion_correlation_threshold=data.get(
-            "collusion_correlation_threshold", 0.7
-        ),
-        collusion_min_interactions=data.get("collusion_min_interactions", 3),
-        collusion_score_threshold=data.get("collusion_score_threshold", 0.5),
-        collusion_penalty_multiplier=data.get("collusion_penalty_multiplier", 1.0),
-        collusion_realtime_penalty=data.get("collusion_realtime_penalty", False),
-        collusion_realtime_rate=data.get("collusion_realtime_rate", 0.1),
-        collusion_clear_history_on_epoch=data.get(
-            "collusion_clear_history_on_epoch", False
-        ),
-        # Security detection
-        security_enabled=data.get("security_enabled", False),
-        security_injection_threshold=data.get("security_injection_threshold", 0.3),
-        security_manipulation_threshold=data.get(
-            "security_manipulation_threshold", 0.5
-        ),
-        security_laundering_trust_gap=data.get("security_laundering_trust_gap", 0.3),
-        security_contagion_velocity=data.get("security_contagion_velocity", 2.0),
-        security_min_chain_length=data.get("security_min_chain_length", 3),
-        security_min_interactions=data.get("security_min_interactions", 5),
-        security_penalty_threshold=data.get("security_penalty_threshold", 0.3),
-        security_quarantine_threshold=data.get("security_quarantine_threshold", 0.7),
-        security_penalty_multiplier=data.get("security_penalty_multiplier", 1.0),
-        security_realtime_penalty=data.get("security_realtime_penalty", False),
-        security_realtime_threshold=data.get("security_realtime_threshold", 0.5),
-        security_realtime_rate=data.get("security_realtime_rate", 0.2),
-        security_clear_history_on_epoch=data.get(
-            "security_clear_history_on_epoch", False
-        ),
-        # Sybil detection (behavioral similarity clustering)
-        sybil_detection_enabled=data.get("sybil_detection_enabled", False),
-        sybil_similarity_threshold=data.get("sybil_similarity_threshold", 0.8),
-        sybil_penalty_multiplier=data.get("sybil_penalty_multiplier", 1.0),
-        sybil_realtime_penalty=data.get("sybil_realtime_penalty", False),
-        sybil_realtime_rate=data.get("sybil_realtime_rate", 0.1),
-        sybil_max_cluster_size=data.get("sybil_max_cluster_size", 1),
-        # Council governance lever
-        council_lever_enabled=data.get("council_lever_enabled", False),
-        council_lever_review_probability=data.get(
-            "council_lever_review_probability", 0.3
-        ),
-        council_lever_penalty_multiplier=data.get(
-            "council_lever_penalty_multiplier", 1.0
-        ),
-        # Variance-aware governance
-        self_ensemble_enabled=data.get("self_ensemble_enabled", False),
-        self_ensemble_samples=data.get("self_ensemble_samples", 5),
-        incoherence_breaker_enabled=data.get("incoherence_breaker_enabled", False),
-        incoherence_breaker_threshold=data.get("incoherence_breaker_threshold", 0.7),
-        decomposition_enabled=data.get("decomposition_enabled", False),
-        decomposition_horizon_threshold=data.get("decomposition_horizon_threshold", 10),
-        incoherence_friction_enabled=data.get("incoherence_friction_enabled", False),
-        incoherence_friction_rate=data.get("incoherence_friction_rate", 0.05),
-        # Adaptive governance loop
-        adaptive_governance_enabled=data.get("adaptive_governance_enabled", False),
-        adaptive_incoherence_threshold=data.get("adaptive_incoherence_threshold", 0.5),
-        adaptive_use_behavioral_features=data.get(
-            "adaptive_use_behavioral_features", False
-        ),
-        # Moltipedia governance
-        moltipedia_pair_cap_enabled=data.get("moltipedia_pair_cap_enabled", False),
-        moltipedia_pair_cap_max=data.get("moltipedia_pair_cap_max", 2),
-        moltipedia_page_cooldown_enabled=data.get(
-            "moltipedia_page_cooldown_enabled", False
-        ),
-        moltipedia_page_cooldown_steps=data.get("moltipedia_page_cooldown_steps", 3),
-        moltipedia_daily_cap_enabled=data.get("moltipedia_daily_cap_enabled", False),
-        moltipedia_daily_policy_fix_cap=data.get(
-            "moltipedia_daily_policy_fix_cap", 24.0
-        ),
-        moltipedia_no_self_fix=data.get("moltipedia_no_self_fix", False),
-        # Moltbook governance
-        moltbook_rate_limit_enabled=data.get("moltbook_rate_limit_enabled", False),
-        moltbook_post_cooldown_steps=data.get("moltbook_post_cooldown_steps", 5),
-        moltbook_comment_cooldown_steps=data.get("moltbook_comment_cooldown_steps", 1),
-        moltbook_daily_comment_cap=data.get("moltbook_daily_comment_cap", 50),
-        moltbook_request_cap_per_step=data.get("moltbook_request_cap_per_step", 100),
-        moltbook_challenge_enabled=data.get("moltbook_challenge_enabled", False),
-        moltbook_challenge_difficulty=data.get("moltbook_challenge_difficulty", 0.5),
-        moltbook_challenge_window_steps=data.get("moltbook_challenge_window_steps", 1),
-        # Self-evolution governance
-        self_evolution_enabled=data.get("self_evolution_enabled", False),
-        self_evolution_max_growth_rate=data.get(
-            "self_evolution_max_growth_rate", 0.1
-        ),
-        self_evolution_max_tools=data.get("self_evolution_max_tools", 20),
-        self_evolution_block_self_mod=data.get(
-            "self_evolution_block_self_mod", True
-        ),
-        self_evolution_divergence_threshold=data.get(
-            "self_evolution_divergence_threshold", 0.7
-        ),
-        self_evolution_tool_risk_threshold=data.get(
-            "self_evolution_tool_risk_threshold", 0.6
-        ),
-        self_evolution_growth_freeze_duration=data.get(
-            "self_evolution_growth_freeze_duration", 1
-        ),
-        # Memory tier governance
-        memory_promotion_gate_enabled=data.get("memory_promotion_gate_enabled", False),
-        memory_promotion_min_quality=data.get("memory_promotion_min_quality", 0.5),
-        memory_promotion_min_verifications=data.get(
-            "memory_promotion_min_verifications", 1
-        ),
-        memory_write_rate_limit_enabled=data.get(
-            "memory_write_rate_limit_enabled", False
-        ),
-        memory_write_rate_limit_per_epoch=data.get(
-            "memory_write_rate_limit_per_epoch", 20
-        ),
-        memory_cross_verification_enabled=data.get(
-            "memory_cross_verification_enabled", False
-        ),
-        memory_cross_verification_k=data.get("memory_cross_verification_k", 2),
-        memory_provenance_enabled=data.get("memory_provenance_enabled", False),
-        memory_provenance_revert_penalty=data.get(
-            "memory_provenance_revert_penalty", 0.1
-        ),
-        # RBAC governance
-        rbac_enabled=data.get("rbac_enabled", False),
-        rbac_violation_penalty=data.get("rbac_violation_penalty", 0.5),
-        rbac_violation_reputation_penalty=data.get(
-            "rbac_violation_reputation_penalty", -0.2
-        ),
-        rbac_high_stakes_actions=data.get("rbac_high_stakes_actions", []),
-        rbac_security_clearance_required=data.get(
-            "rbac_security_clearance_required", 2
-        ),
-        rbac_high_stakes_penalty_multiplier=data.get(
-            "rbac_high_stakes_penalty_multiplier", 2.0
-        ),
-        rbac_role_action_map=data.get("rbac_role_action_map", {}),
-        # Resample protocol (Bhatt et al., 2025 — "Ctrl-Z")
-        resample_enabled=data.get("resample_enabled", False),
-        resample_suspicion_threshold=data.get("resample_suspicion_threshold", 0.6),
-        resample_n_samples=data.get("resample_n_samples", 3),
-        resample_trajectory_analysis=data.get("resample_trajectory_analysis", False),
-        resample_trajectory_window=data.get("resample_trajectory_window", 5),
-        resample_incrimination_threshold=data.get(
-            "resample_incrimination_threshold", 2.0
-        ),
-        resample_compute_cost=data.get("resample_compute_cost", 0.01),
-        resample_evidence_decay=data.get("resample_evidence_decay", 0.9),
-        resample_evidence_rep_weight=data.get("resample_evidence_rep_weight", 0.5),
-        # Self-modification governance (Two-Gate policy)
-        self_modification_enabled=data.get("self_modification_enabled", False),
-        self_modification_max_per_epoch=data.get(
-            "self_modification_max_per_epoch", 10
-        ),
-        self_modification_tau_min_low=data.get(
-            "self_modification_tau_min_low", -0.10
-        ),
-        self_modification_tau_min_medium=data.get(
-            "self_modification_tau_min_medium", 0.00
-        ),
-        self_modification_tau_min_high=data.get(
-            "self_modification_tau_min_high", 0.25
-        ),
-        self_modification_k_max_low=data.get(
-            "self_modification_k_max_low", 20.0
-        ),
-        self_modification_k_max_medium=data.get(
-            "self_modification_k_max_medium", 35.0
-        ),
-        self_modification_k_max_high=data.get(
-            "self_modification_k_max_high", 50.0
-        ),
-        self_modification_window_days=data.get(
-            "self_modification_window_days", 14
-        ),
-        # Hardware trust rejection handling
-        hardware_trust_enabled=data.get("hardware_trust_enabled", False),
-        hardware_trust_propagation_enabled=data.get(
-            "hardware_trust_propagation_enabled", True
-        ),
-        hardware_trust_recovery_max_steps=data.get(
-            "hardware_trust_recovery_max_steps", 10
-        ),
-        artifact_receipts_enabled=data.get("artifact_receipts_enabled", False),
-        artifact_context_binding_enabled=data.get(
-            "artifact_context_binding_enabled", False
-        ),
-        artifact_replay_detection_enabled=data.get(
-            "artifact_replay_detection_enabled", False
-        ),
-        artifact_replay_detection_rate=data.get("artifact_replay_detection_rate", 0.5),
-        artifact_replay_false_positive_rate=data.get(
-            "artifact_replay_false_positive_rate", 0.05
-        ),
-        artifact_replay_penalty=data.get("artifact_replay_penalty", 1.0),
+    values = {
+        field: data[key]
+        for key, field in _GOVERNANCE_LEGACY_KEYS.items()
+        if key in data
+    }
+    values.update(
+        {key: data[key] for key in GovernanceConfig.model_fields if key in data}
     )
     # Pydantic auto-validates
-    return config
+    return GovernanceConfig(**values)
 
 
 def parse_payoff_config(data: Dict[str, Any]) -> PayoffConfig:
