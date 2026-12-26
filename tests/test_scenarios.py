@@ -4,7 +4,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import pytest
+import yaml
 
+from swarm.governance.config import GovernanceConfig
 from swarm.scenarios import (
     build_orchestrator,
     create_agents,
@@ -13,6 +15,8 @@ from swarm.scenarios import (
     parse_payoff_config,
     parse_rate_limits,
 )
+
+SCENARIOS_DIR = Path(__file__).parent.parent / "scenarios"
 
 
 class TestParseGovernanceConfig:
@@ -46,6 +50,46 @@ class TestParseGovernanceConfig:
         config = parse_governance_config(data)
         assert config.transaction_tax_rate == 0.1
         assert config.reputation_decay_rate == 0.9
+
+    def test_current_key_wins_over_legacy(self):
+        config = parse_governance_config(
+            {"transaction_tax": 0.1, "transaction_tax_rate": 0.2}
+        )
+        assert config.transaction_tax_rate == 0.2
+
+    def test_unknown_keys_are_ignored(self):
+        config = parse_governance_config({"not_a_setting": 1, "bandwidth_cap": 7})
+        assert config.bandwidth_cap == 7
+
+    def test_every_switch_is_forwarded(self):
+        """Regression: a hand-written field list silently dropped 53 settings."""
+        flipped = {
+            name: not field.default
+            for name, field in GovernanceConfig.model_fields.items()
+            if isinstance(field.default, bool)
+        }
+        config = parse_governance_config(flipped)
+        assert {name: getattr(config, name) for name in flipped} == flipped
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "adaptive_governance.yaml",
+            "escalating_pressure.yaml",
+            "gastown_workspace.yaml",
+            "security_model_personal.yaml",
+        ],
+    )
+    def test_shipped_scenario_settings_reach_config(self, path):
+        """These scenarios set governance fields that used to be dropped."""
+        raw = yaml.safe_load((SCENARIOS_DIR / path).read_text())["governance"]
+        config = parse_governance_config(raw)
+        for key in raw.keys() & GovernanceConfig.model_fields.keys():
+            assert getattr(config, key) == raw[key], key
+
+    def test_adaptive_scenario_builds_its_controller(self):
+        scenario = load_scenario(SCENARIOS_DIR / "adaptive_governance.yaml")
+        assert build_orchestrator(scenario).adaptive_controller is not None
 
     def test_parses_staking(self):
         """Should parse staking settings."""
