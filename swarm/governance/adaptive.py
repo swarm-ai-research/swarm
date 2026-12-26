@@ -321,6 +321,21 @@ class ContemplationEvaluator:
         return slope, t_stat
 
 
+# Metrics where an increase is an improvement; for the rest (toxicity_rate) it
+# is a degradation. quality_gap is E[p|accepted] - E[p|rejected], so a fall
+# means acceptance is getting worse and a negative value is adverse selection.
+HIGHER_IS_BETTER = frozenset({"quality_gap", "total_welfare"})
+
+
+def relative_degradation(metric: str, before: float, during: float) -> float:
+    """How much ``metric`` worsened, relative to ``|before|``.
+
+    Positive means worse, negative means improved.
+    """
+    worsening = before - during if metric in HIGHER_IS_BETTER else during - before
+    return worsening / max(abs(before), 1e-6)
+
+
 class CrystallizationGate:
     """Three-gate conjunction for permanent threshold adoption.
 
@@ -395,14 +410,8 @@ class CrystallizationGate:
             before = proposal.metrics_before.get(metric, 0.0)
             during = proposal.metrics_during.get(metric, 0.0)
 
-            if metric == "total_welfare":
-                # Higher is better for welfare
-                degradation = (before - during) / max(abs(before), 1e-6)
-                improved = during > before
-            else:
-                # Lower is better for toxicity_rate, quality_gap
-                degradation = (during - before) / max(abs(before), 1e-6)
-                improved = during < before
+            degradation = relative_degradation(metric, before, during)
+            improved = degradation < 0
 
             if degradation > self._max_degradation_tolerance:
                 all_ok = False
